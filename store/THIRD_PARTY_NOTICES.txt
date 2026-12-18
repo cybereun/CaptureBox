@@ -1,6 +1,6 @@
 CaptureBox - 제3자 소프트웨어 및 라이선스 고지
 
-CaptureBox 1.5.3은 아래 오픈소스 구성요소를 포함합니다. 각 라이선스에 따라 저작권 및 라이선스 고지를 보존합니다. 이 패키지의 licenses 폴더에는 명시된 라이선스 전문이 들어 있습니다.
+CaptureBox 1.6.0은 아래 오픈소스 구성요소를 포함합니다. 각 라이선스에 따라 저작권 및 라이선스 고지를 보존합니다. 이 패키지의 licenses 폴더에는 명시된 라이선스 전문이 들어 있습니다.
 
 1. CaptureBox
    MIT License
@@ -79,4 +79,4 @@ CaptureBox 1.5.3은 아래 오픈소스 구성요소를 포함합니다. 각 라
    type-fest 0.20.2 — MIT OR CC0-1.0
    universalify 2.0.1 — MIT
 
-The exact package versions and license identifiers above are from the CaptureBox 1.5.3 package-lock.json. Electron Builder's build-only dependencies are not part of the app runtime.
+The exact package versions and license identifiers above are from the CaptureBox 1.6.0 package-lock.json. Electron Builder's build-only dependencies are not part of the app runtime.
