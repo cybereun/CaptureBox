@@ -87,6 +87,13 @@ kbd { background: var(--surface2); border: 1px solid var(--line); border-radius:
 /* ---------- 편집기 ---------- */
 .ed { flex-direction: column; align-items: stretch; justify-content: flex-start; padding: 0; background: var(--bg); z-index: 4; }
 .ed[hidden] { display: none; }
+@font-face { font-family: "Noto Sans KR"; src: url("fonts/NotoSansKR-Variable.ttf") format("truetype"); font-weight: 100 900; }
+@font-face { font-family: "Noto Serif KR"; src: url("fonts/NotoSerifKR-Variable.ttf") format("truetype"); font-weight: 200 900; }
+@font-face { font-family: "Gowun Dodum"; src: url("fonts/GowunDodum-Regular.ttf") format("truetype"); font-weight: 400; }
+@font-face { font-family: "Gowun Batang"; src: url("fonts/GowunBatang-Regular.ttf") format("truetype"); font-weight: 400; }
+@font-face { font-family: "Gowun Batang"; src: url("fonts/GowunBatang-Bold.ttf") format("truetype"); font-weight: 700; }
+@font-face { font-family: "Black Han Sans"; src: url("fonts/BlackHanSans-Regular.ttf") format("truetype"); font-weight: 400; }
+
 .edbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; background: var(--surface); border-bottom: 1px solid var(--line); }
 .edbar .tools { display: flex; gap: 4px; }
 .edbar .grow { flex: 1; }

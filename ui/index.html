@@ -464,6 +464,16 @@
     </div>
     <label class="opt textopt">색 <input type="color" id="edColor" value="#ff3b30"></label>
     <label class="opt">굵기 <select id="edWidth"><option value="2">얇게</option><option value="4" selected>보통</option><option value="8">굵게</option><option value="14">아주 굵게</option></select></label>
+    <label class="opt textopt">글꼴
+      <select id="edFont">
+        <option value="">맑은 고딕 (기본)</option>
+        <option value="Noto Sans KR">Noto Sans KR</option>
+        <option value="Noto Serif KR">Noto Serif KR</option>
+        <option value="Gowun Dodum">고운돋움</option>
+        <option value="Gowun Batang">고운바탕</option>
+        <option value="Black Han Sans">검은고딕</option>
+      </select>
+    </label>
     <label class="opt textopt">글자 크기 <input type="number" id="edSize" value="28" min="8" max="400" step="2" list="edSizes"></label>
     <datalist id="edSizes"><option value="14"></option><option value="20"></option><option value="28"></option><option value="40"></option><option value="60"></option><option value="90"></option><option value="130"></option></datalist>
     <span id="edStyle" class="textopt" role="group" aria-label="글자 효과">

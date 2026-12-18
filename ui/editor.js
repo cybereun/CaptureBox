@@ -10,6 +10,25 @@
   let sel = -1, drag = null;   // 선택된 주석 / 이동 중 정보
   let editing = -1;            // 다시 수정 중인 글자의 번호 (-1 = 새 글자)
   const style = { bold: true, italic: false, underline: false, strike: false, outline: false };
+  const fontSelect = $('edFont');
+  let fontsReady;
+
+  function loadEditorFonts() {
+    if (fontsReady) return fontsReady;
+    fontsReady = Promise.all(Array.from(fontSelect.options, async (option) => {
+      if (!option.value) return;
+      try {
+        for (const weight of [400, 700]) {
+          const faces = await document.fonts.load(`${weight} 28px "${option.value}"`);
+          if (!faces.length) throw new Error('Font face missing');
+        }
+      } catch (error) {
+        option.disabled = true;
+        console.warn(`Cannot load editor font ${option.value}`, error);
+      }
+    }));
+    return fontsReady;
+  }
 
   const snap0 = () => ({ base, shapes: JSON.parse(JSON.stringify(shapes)) });
   function pushUndo() { undo.push(snap0()); redo = []; sync(); }
@@ -100,7 +119,8 @@
       c.restore();
     }
   }
-  const fontOf = (s) => `${s.italic ? 'italic ' : ''}${s.bold ? 700 : 400} ${s.size}px "Malgun Gothic", sans-serif`;
+  const fontFamilyOf = (s) => `${s.font ? `"${s.font}", ` : ''}"Malgun Gothic", sans-serif`;
+  const fontOf = (s) => `${s.italic ? 'italic ' : ''}${s.bold ? 700 : 400} ${s.size}px ${fontFamilyOf(s)}`;
   const isLight = (hex) => { const n = parseInt(hex.slice(1), 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 160; };
 
   /* 선택/이동용 경계와 적중 검사 */
@@ -266,7 +286,7 @@
     const s = inp._pt, k = cv.clientWidth / cv.width;
     Object.assign(inp.style, {
       left: `${s.x1 * k}px`, top: `${s.y1 * k}px`, color: s.color, background: s.bg || 'rgba(255,255,255,.35)',
-      fontSize: `${s.size * k}px`, fontWeight: s.bold ? '700' : '400', fontStyle: s.italic ? 'italic' : 'normal',
+      fontFamily: fontFamilyOf(s), fontSize: `${s.size * k}px`, fontWeight: s.bold ? '700' : '400', fontStyle: s.italic ? 'italic' : 'normal',
       textDecoration: [s.underline ? 'underline' : '', s.strike ? 'line-through' : ''].join(' ').trim() || 'none',
     });
     ctx.save(); ctx.font = fontOf(s);
@@ -278,7 +298,7 @@
   }
   function startText(p) {
     editing = -1; sel = -1;
-    openInput({ t: 'text', x1: p.x, y1: p.y, size: sizeValue(), color: $('edColor').value, bg: $('edBgOn').checked ? $('edBg').value : null, ...style }, '');
+    openInput({ t: 'text', x1: p.x, y1: p.y, size: sizeValue(), font: fontSelect.value, color: $('edColor').value, bg: $('edBgOn').checked ? $('edBg').value : null, ...style }, '');
     draw();
   }
   function editText(i) {
@@ -324,6 +344,7 @@
     $('edColor').value = s.color;
     if (s.t === 'step') $('edSize').value = String(s.size);
     else if (s.t === 'text') {
+      fontSelect.value = s.font || '';
       $('edSize').value = String(s.size); $('edBgOn').checked = !!s.bg; if (s.bg) $('edBg').value = s.bg;
       for (const k of Object.keys(style)) style[k] = !!s[k];
       showStyle();
@@ -354,6 +375,7 @@
   $('edColor').addEventListener('input', () => { if (textInput) colorChange(); });
   $('edColor').addEventListener('change', colorChange);
   $('edWidth').addEventListener('change', () => applyToSel((s) => { if (s.t !== 'text') s.w = Number($('edWidth').value); }));
+  fontSelect.addEventListener('change', () => applyText((s) => { s.font = fontSelect.value; }));
   $('edSize').addEventListener('input', () => { if (textInput) applyText((s) => { s.size = sizeValue(); }); });
   $('edSize').addEventListener('change', () => {
     $('edSize').value = String(sizeValue());
@@ -401,10 +423,12 @@
   });
 
   window.openEditor = async (id) => {
+    const fontLoad = loadEditorFonts();
     const url = await snap.getImageData(id);
     if (!url) return;
     const img = new Image();
     await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+    await fontLoad;
     base = document.createElement('canvas');
     base.width = img.naturalWidth; base.height = img.naturalHeight;
     base.getContext('2d').drawImage(img, 0, 0);

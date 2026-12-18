@@ -1,6 +1,6 @@
 CaptureBox - 제3자 소프트웨어 및 라이선스 고지
 
-CaptureBox 1.6.0은 아래 오픈소스 구성요소를 포함합니다. 각 라이선스에 따라 저작권 및 라이선스 고지를 보존합니다. 이 패키지의 licenses 폴더에는 명시된 라이선스 전문이 들어 있습니다.
+CaptureBox 1.6.1은 아래 오픈소스 구성요소를 포함합니다. 각 라이선스에 따라 저작권 및 라이선스 고지를 보존합니다. 이 패키지의 licenses 폴더에는 명시된 라이선스 전문이 들어 있습니다.
 
 1. CaptureBox
    MIT License
@@ -42,7 +42,15 @@ CaptureBox 1.6.0은 아래 오픈소스 구성요소를 포함합니다. 각 라
    Chromium notices: LICENSES.chromium.html
    두 파일은 Electron Builder가 앱 패키지 루트에 포함합니다.
 
-7. npm 런타임 의존성
+7. 문자 편집기 글꼴
+   Google Fonts에서 제공하는 원본 글꼴을 앱에 포함합니다. 아래 파일에 개별 저작권 고지와 SIL Open Font License 1.1 전문이 들어 있습니다.
+   Noto Sans KR: https://github.com/google/fonts/tree/main/ofl/notosanskr — licenses/NotoSansKR-OFL.txt
+   Noto Serif KR: https://github.com/google/fonts/tree/main/ofl/notoserifkr — licenses/NotoSerifKR-OFL.txt
+   고운돋움: https://github.com/google/fonts/tree/main/ofl/gowundodum — licenses/GowunDodum-OFL.txt
+   고운바탕: https://github.com/google/fonts/tree/main/ofl/gowunbatang — licenses/GowunBatang-OFL.txt
+   검은고딕: https://github.com/google/fonts/tree/main/ofl/blackhansans — licenses/BlackHanSans-OFL.txt
+
+8. npm 런타임 의존성
    아래 이름·버전·라이선스 목록은 빌드에 사용한 package-lock.json에서 추출했습니다. package-lock.json 자체는 앱에 포함되지 않습니다. 각 패키지의 LICENSE 파일은 app.asar 안에 포함된 경우 해당 패키지 폴더에 보존되어 있습니다. 별도 파일이 없는 라이선스는 위 licenses 폴더에 포함합니다.
 
    adm-zip 0.6.1 — MIT
@@ -79,4 +87,4 @@ CaptureBox 1.6.0은 아래 오픈소스 구성요소를 포함합니다. 각 라
    type-fest 0.20.2 — MIT OR CC0-1.0
    universalify 2.0.1 — MIT
 
-The exact package versions and license identifiers above are from the CaptureBox 1.6.0 package-lock.json. Electron Builder's build-only dependencies are not part of the app runtime.
+The exact package versions and license identifiers above are from the CaptureBox 1.6.1 package-lock.json. Electron Builder's build-only dependencies are not part of the app runtime.

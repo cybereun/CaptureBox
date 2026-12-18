@@ -4,10 +4,10 @@
 
 ## 1. 패키지 올리기
 1. 로컬 디스크(구글 드라이브 X)에서 `npm ci` → `npm run msix`
-2. 생성된 `dist-store/CaptureBox-Store-1.6.0.appx` (또는 빌드 도구가 만든 `.msix`)를 Partner Center > 제출 > **패키지**에 올립니다.
+2. 생성된 `dist-store/CaptureBox-Store-1.6.1.appx` (또는 빌드 도구가 만든 `.msix`)를 Partner Center > 제출 > **패키지**에 올립니다.
    - `.appx`는 `.msix`와 같은 패키지 형식이며 Store가 둘 다 받습니다.
    - Store에 올리는 패키지는 **서명하지 않습니다**(Store가 서명). 그래서 내 PC에 직접 설치해 볼 수는 없습니다.
-3. 새 제출마다 `package.json`의 `version`을 올려야 합니다 (이 제출 버전은 `1.6.0` → 패키지 버전 `1.6.0.0` 입니다. 마지막 자리는 Store 예약값이라 0이어야 합니다).
+3. 새 제출마다 `package.json`의 `version`을 올려야 합니다 (이 제출 버전은 `1.6.1` → 패키지 버전 `1.6.1.0` 입니다. 마지막 자리는 Store 예약값이라 0이어야 합니다).
 
 ## 2. 제품 설명
 **짧은 설명 (100자 이내)**
