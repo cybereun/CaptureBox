@@ -424,7 +424,7 @@
 <div class="acc"><button class="acc-h" aria-expanded="false"><span>트레이 상주</span><i>▾</i></button><div class="acc-b" hidden>창을 닫아도 앱은 종료되지 않고 작업표시줄 오른쪽 <b>트레이</b>에 남아 있습니다. 그래서 창을 닫은 뒤에도 단축키로 바로 캡처할 수 있습니다. 설정 > 일반에서 <b>윈도우 시작 시 자동 실행</b>을 켜면 컴퓨터를 켤 때 트레이로 시작합니다. 트레이 아이콘을 누르면 창이 열리고, 우클릭 메뉴에서 캡처나 <b>종료</b>를 고를 수 있습니다. 완전히 끄려면 <b>종료</b>를 누르세요.</div></div>
 <div class="acc"><button class="acc-h" aria-expanded="false"><span>글자 인식 (OCR)</span><i>▾</i></button><div class="acc-b" hidden>에셋을 선택하고 <b>글자 인식</b>을 누르면 이미지 안의 글자를 읽어서 <b>클립보드에 복사</b>하고 결과 창에 보여 줍니다. 기본 정밀 모드는 앱에 포함된 <b>PP-OCRv5 한국어 모델과 ONNX Runtime</b>으로 인터넷 없이 처리합니다. 정밀 모드를 사용할 수 없으면 Windows OCR로 대체하며, 설정에서 Windows OCR을 선택할 수도 있습니다. 글자가 작거나 흐리면 정확도가 떨어질 수 있습니다.</div></div>
 <div class="acc"><button class="acc-h" aria-expanded="false"><span>화면에 고정 (핀)</span><i>▾</i></button><div class="acc-b" hidden>에셋을 선택하고 <b>고정</b>을 누르면 캡처가 작은 창으로 모든 창 위에 계속 떠 있습니다. 참고 자료를 보면서 작업할 때 편합니다. 끌어서 이동, <kbd>Ctrl</kbd>+휠로 크기, <kbd>Alt</kbd>+휠로 투명도를 조절하고, 더블클릭·Esc·× 버튼으로 닫습니다. 여러 개를 동시에 고정할 수 있습니다.</div></div>
-<div class="acc"><button class="acc-h" aria-expanded="false"><span>편집</span><i>▾</i></button><div class="acc-b" hidden>에셋을 선택하고 <b>편집</b> 버튼을 누릅니다. 선택(V) · 사각틀(R) · 원형틀(O) · 선/밑줄(L) · 화살표(A) · 문자(T) · 형광펜(H) · 번호 스티커(N, 클릭할 때마다 ①②③…) · 모자이크(M) · 블러(B) — 개인정보를 가릴 영역을 드래그 · 자르기(C, Enter로 적용). <b>선택</b> 도구로 그린 주석을 눌러 옮기고, Delete로 지우고, 위쪽 색·굵기·글자 크기를 바꿀 수 있습니다. 문자는 ‘글자 배경’을 켜면 색 박스가 깔립니다. Shift=정비율/각도 고정, Ctrl+Z/Y=취소/다시. 저장하면 새 에셋으로 추가되고 원본은 그대로 남습니다.</div></div>
+<div class="acc"><button class="acc-h" aria-expanded="false"><span>편집</span><i>▾</i></button><div class="acc-b" hidden>에셋을 선택하고 <b>편집</b> 버튼을 누릅니다. 선택(V) · 사각틀(R) · 원형틀(O) · 선/밑줄(L) · 화살표(A) · 문자(T, 크기·굵게·기울임·밑줄·취소선·외곽선, Shift+Enter 줄바꿈) · 형광펜(H) · 번호 스티커(N, 클릭할 때마다 ①②③…) · 모자이크(M) · 블러(B) — 개인정보를 가릴 영역을 드래그 · 자르기(C, Enter로 적용). <b>선택</b> 도구로 그린 주석을 눌러 옮기고, Delete로 지우고, 위쪽 색·굵기·글자 크기를 바꿀 수 있습니다. <b>이미 쓴 글자는 선택 도구나 문자 도구로 클릭하면 다시 수정</b>할 수 있고, 끌면 이동합니다. 문자는 ‘글자 배경’을 켜면 색 박스가 깔립니다. Shift=정비율/각도 고정, Ctrl+Z/Y=취소/다시. 저장하면 새 에셋으로 추가되고 원본은 그대로 남습니다.</div></div>
           <div class="btns"><button id="openNotices">오픈소스 및 라이선스 고지</button><button id="openPrivacyPolicy">개인정보처리방침</button></div>
         </section>
       </div>
@@ -462,10 +462,18 @@
       <button class="ib" data-tool="blur" title="블러 (B)"><svg class="ico-s" aria-hidden="true"><use href="#i-blur"/></svg><span>블러</span></button>
       <button class="ib" data-tool="crop" title="자르기 (C)"><svg class="ico-s" aria-hidden="true"><use href="#i-crop"/></svg><span>자르기</span></button>
     </div>
-    <label class="opt">색 <input type="color" id="edColor" value="#ff3b30"></label>
+    <label class="opt textopt">색 <input type="color" id="edColor" value="#ff3b30"></label>
     <label class="opt">굵기 <select id="edWidth"><option value="2">얇게</option><option value="4" selected>보통</option><option value="8">굵게</option><option value="14">아주 굵게</option></select></label>
-    <label class="opt">글자 <select id="edSize"><option value="20">20</option><option value="28" selected>28</option><option value="40">40</option><option value="60">60</option><option value="90">90</option></select></label>
-    <label class="opt"><input type="checkbox" id="edBgOn"> 글자 배경 <input type="color" id="edBg" value="#ffe14d"></label>
+    <label class="opt textopt">글자 크기 <input type="number" id="edSize" value="28" min="8" max="400" step="2" list="edSizes"></label>
+    <datalist id="edSizes"><option value="14"></option><option value="20"></option><option value="28"></option><option value="40"></option><option value="60"></option><option value="90"></option><option value="130"></option></datalist>
+    <span id="edStyle" class="textopt" role="group" aria-label="글자 효과">
+      <button type="button" data-style="bold" title="굵게 (Ctrl+B)"><b>가</b></button>
+      <button type="button" data-style="italic" title="기울임 (Ctrl+I)"><em>가</em></button>
+      <button type="button" data-style="underline" title="밑줄 (Ctrl+U)"><u>가</u></button>
+      <button type="button" data-style="strike" title="취소선"><s>가</s></button>
+      <button type="button" data-style="outline" title="외곽선" class="ol">가</button>
+    </span>
+    <label class="opt textopt"><input type="checkbox" id="edBgOn"> 글자 배경 <input type="color" id="edBg" value="#ffe14d"></label>
     <button id="edUndo" class="ib" title="실행 취소 (Ctrl+Z)"><svg class="ico-s" aria-hidden="true"><use href="#i-undo"/></svg></button>
     <button id="edRedo" class="ib" title="다시 실행 (Ctrl+Y)"><svg class="ico-s" aria-hidden="true"><use href="#i-redo"/></svg></button>
     <span class="grow"></span>

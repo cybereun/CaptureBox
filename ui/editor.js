@@ -8,6 +8,8 @@
   let undo = [], redo = [];
   let tool = 'rect', draft = null, cropRect = null, baseId = null, textInput = null;
   let sel = -1, drag = null;   // 선택된 주석 / 이동 중 정보
+  let editing = -1;            // 다시 수정 중인 글자의 번호 (-1 = 새 글자)
+  const style = { bold: true, italic: false, underline: false, strike: false, outline: false };
 
   const snap0 = () => ({ base, shapes: JSON.parse(JSON.stringify(shapes)) });
   function pushUndo() { undo.push(snap0()); redo = []; sync(); }
@@ -74,25 +76,43 @@
         c.closePath(); c.fill();
       }
     } else if (s.t === 'text') {
-      c.font = `700 ${s.size}px "Malgun Gothic", sans-serif`; c.textBaseline = 'top';
+      c.save();
+      c.font = fontOf(s); c.textBaseline = 'top';
       const lines = s.text.split('\n'), lh = s.size * 1.2;
+      const widths = lines.map((l) => c.measureText(l).width);
       if (s.bg) {
-        const w = Math.max(...lines.map((l) => c.measureText(l).width)), pad = s.size * 0.25;
+        const w = Math.max(...widths), pad = s.size * 0.25;
         c.fillStyle = s.bg; c.fillRect(s.x1 - pad, s.y1 - pad, w + pad * 2, lines.length * lh + pad * 2 - (lh - s.size));
         c.fillStyle = s.color;
       }
-      lines.forEach((ln, i) => c.fillText(ln, s.x1, s.y1 + i * lh));
+      lines.forEach((ln, i) => {
+        const y = s.y1 + i * lh;
+        if (s.outline) {   // 외곽선: 글자색이 밝으면 검정, 어두우면 흰색
+          c.strokeStyle = isLight(s.color) ? '#000' : '#fff';
+          c.lineWidth = Math.max(2, s.size * 0.16); c.lineJoin = 'round';
+          c.strokeText(ln, s.x1, y);
+        }
+        c.fillText(ln, s.x1, y);
+        const t = Math.max(1, s.size * (s.bold ? 0.08 : 0.055));
+        if (s.underline && widths[i]) c.fillRect(s.x1, y + s.size * 1.08, widths[i], t);
+        if (s.strike && widths[i]) c.fillRect(s.x1, y + s.size * 0.6, widths[i], t);
+      });
+      c.restore();
     }
   }
+  const fontOf = (s) => `${s.italic ? 'italic ' : ''}${s.bold ? 700 : 400} ${s.size}px "Malgun Gothic", sans-serif`;
+  const isLight = (hex) => { const n = parseInt(hex.slice(1), 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 160; };
 
   /* 선택/이동용 경계와 적중 검사 */
   function bounds(s) {
     if (s.t === 'step') { const r = s.size * 0.6; return { x: s.x1 - r, y: s.y1 - r, w: r * 2, h: r * 2 }; }
     if (s.t === 'text') {
-      ctx.font = `700 ${s.size}px "Malgun Gothic", sans-serif`;
+      ctx.save(); ctx.font = fontOf(s);
       const lines = s.text.split('\n');
       const pad = s.bg ? s.size * 0.25 : 0;
-      return { x: s.x1 - pad, y: s.y1 - pad, w: Math.max(...lines.map((l) => ctx.measureText(l).width)) + pad * 2, h: lines.length * s.size * 1.2 + pad * 2 };
+      const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + (s.italic ? s.size * 0.2 : 0);
+      ctx.restore();
+      return { x: s.x1 - pad, y: s.y1 - pad, w: w + pad * 2, h: lines.length * s.size * 1.2 + pad * 2 };
     }
     return { x: Math.min(s.x1, s.x2), y: Math.min(s.y1, s.y2), w: Math.abs(s.x2 - s.x1), h: Math.abs(s.y2 - s.y1) };
   }
@@ -122,9 +142,9 @@
   function draw() {
     ctx.clearRect(0, 0, cv.width, cv.height);
     ctx.drawImage(base, 0, 0);
-    for (const s of shapes) drawShape(ctx, s);
+    shapes.forEach((s, i) => { if (i !== editing) drawShape(ctx, s); });
     if (draft) drawShape(ctx, draft);
-    if (sel >= 0 && shapes[sel]) {
+    if (sel >= 0 && sel !== editing && shapes[sel]) {
       const b = bounds(shapes[sel]), k = cv.width / Math.max(1, cv.clientWidth), g = 6 * k;
       ctx.save(); ctx.strokeStyle = '#2f6df0'; ctx.lineWidth = 2 * k;
       ctx.setLineDash([8 * k, 6 * k]); ctx.strokeRect(b.x - g, b.y - g, b.w + g * 2, b.h + g * 2); ctx.restore();
@@ -156,7 +176,11 @@
     if (e.button !== 0) return;
     commitText();
     const p = clampPt(pos(e));
-    if (tool === 'text') { startText(p); return; }
+    if (tool === 'text') {
+      const i = hitTop(p);
+      if (i >= 0 && shapes[i].t === 'text') editText(i); else startText(p);
+      return;
+    }
     cv.setPointerCapture(e.pointerId);
     if (tool === 'select') {
       sel = hitTop(p);
@@ -167,7 +191,7 @@
     if (tool === 'step') {
       pushUndo();
       const n = 1 + Math.max(0, ...shapes.filter((x) => x.t === 'step').map((x) => x.n));
-      shapes.push({ t: 'step', x1: p.x, y1: p.y, n, size: Number($('edSize').value), color: $('edColor').value });
+      shapes.push({ t: 'step', x1: p.x, y1: p.y, n, size: sizeValue(), color: $('edColor').value });
       draw();
       return;
     }
@@ -177,6 +201,8 @@
   cv.addEventListener('pointermove', (e) => {
     const p = clampPt(pos(e));
     if (drag) {
+      const slack = 4 * cv.width / Math.max(1, cv.clientWidth);   // 화면 4px 이내 흔들림은 클릭으로 본다
+      if (!drag.moved && Math.hypot(p.x - drag.sx, p.y - drag.sy) < slack) return;
       if (!drag.moved) { pushUndo(); drag.moved = true; }
       shapes[sel] = JSON.parse(JSON.stringify(drag.orig));
       moveShape(shapes[sel], p.x - drag.sx, p.y - drag.sy);
@@ -187,7 +213,11 @@
     } else if (draft) { draft.x2 = p.x; draft.y2 = p.y; constrain(draft, e.shiftKey); draw(); }
   });
   cv.addEventListener('pointerup', () => {
-    if (drag) { drag = null; draw(); return; }
+    if (drag) {
+      const clicked = !drag.moved; drag = null;
+      if (clicked && sel >= 0 && shapes[sel].t === 'text') editText(sel); else draw();
+      return;
+    }
     if (draft) {
       const d = draft; draft = null;
       if (Math.hypot(d.x2 - d.x1, d.y2 - d.y1) > 3) { pushUndo(); shapes.push(d); }
@@ -212,28 +242,69 @@
     fit(); draw();
   }
 
-  function startText(p) {
-    const size = Number($('edSize').value), k = cv.clientWidth / cv.width;
-    const inp = document.createElement('input');
-    inp.className = 'tin'; inp.style.color = $('edColor').value;
-    inp.style.left = `${p.x * k}px`; inp.style.top = `${p.y * k}px`; inp.style.fontSize = `${size * k}px`;
-    inp._pt = { x: p.x, y: p.y, size, color: $('edColor').value, bg: $('edBgOn').checked ? $('edBg').value : null };
-    if (inp._pt.bg) inp.style.background = inp._pt.bg;
-    inp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') commitText(); else if (e.key === 'Escape') { inp.value = ''; commitText(); } });
-    inp.addEventListener('blur', () => commitText());
+  // 새 글자 또는 기존 글자 수정용 입력칸. Enter 확정, Shift+Enter 줄바꿈, Esc 취소.
+  function openInput(pt, value) {
+    const inp = document.createElement('textarea');
+    inp.className = 'tin'; inp.value = value; inp.rows = 1; inp.wrap = 'off'; inp.spellcheck = false;
+    inp._pt = pt;
+    inp.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.isComposing) return;   // 한글 조합 중의 Enter 는 무시
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commitText(); }
+      else if (e.key === 'Escape') { e.preventDefault(); cancelText(); }
+      else if ((e.ctrlKey || e.metaKey) && ['b', 'i', 'u'].includes(e.key.toLowerCase())) { e.preventDefault(); toggleStyle({ b: 'bold', i: 'italic', u: 'underline' }[e.key.toLowerCase()]); }
+    });
+    inp.addEventListener('input', () => styleInput());
+    // 상단의 글자 설정(크기·색·효과)으로 옮겨간 경우에는 입력을 끝내지 않는다
+    inp.addEventListener('blur', (e) => { if (!(e.relatedTarget && e.relatedTarget.closest('.textopt'))) commitText(); });
     $('edWrap').append(inp); textInput = inp;
-    setTimeout(() => inp.focus(), 0);
+    styleInput();
+    setTimeout(() => { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }, 0);
+  }
+  function styleInput() {
+    const inp = textInput; if (!inp) return;
+    const s = inp._pt, k = cv.clientWidth / cv.width;
+    Object.assign(inp.style, {
+      left: `${s.x1 * k}px`, top: `${s.y1 * k}px`, color: s.color, background: s.bg || 'rgba(255,255,255,.35)',
+      fontSize: `${s.size * k}px`, fontWeight: s.bold ? '700' : '400', fontStyle: s.italic ? 'italic' : 'normal',
+      textDecoration: [s.underline ? 'underline' : '', s.strike ? 'line-through' : ''].join(' ').trim() || 'none',
+    });
+    ctx.save(); ctx.font = fontOf(s);
+    const lines = inp.value.split('\n');
+    const w = Math.max(...lines.map((l) => ctx.measureText(l).width));
+    ctx.restore();
+    inp.style.width = `${Math.max(80, w * k + s.size * k)}px`;
+    inp.style.height = `${lines.length * s.size * 1.2 * k + 4}px`;
+  }
+  function startText(p) {
+    editing = -1; sel = -1;
+    openInput({ t: 'text', x1: p.x, y1: p.y, size: sizeValue(), color: $('edColor').value, bg: $('edBgOn').checked ? $('edBg').value : null, ...style }, '');
+    draw();
+  }
+  function editText(i) {
+    editing = i; sel = i; syncControls();
+    openInput({ ...shapes[i] }, shapes[i].text);
+    draw();
   }
   function commitText() {
     const inp = textInput; if (!inp) return;
     textInput = null;
-    const text = inp.value.trim(), pt = inp._pt;
+    const i = editing; editing = -1;
+    const text = inp.value.replace(/\s+$/, ''), pt = { ...inp._pt, text };
     inp.remove();
-    if (!text) return;
-    pushUndo();
-    shapes.push({ t: 'text', x1: pt.x, y1: pt.y, text, size: pt.size, color: pt.color, bg: pt.bg });
-    sel = -1;
+    if (i < 0) {                       // 새 글자
+      if (text.trim()) { pushUndo(); shapes.push(pt); }
+    } else if (!text.trim()) {         // 모두 지우면 삭제
+      pushUndo(); shapes.splice(i, 1); sel = -1;
+    } else if (JSON.stringify(pt) !== JSON.stringify(shapes[i])) {
+      pushUndo(); shapes[i] = pt;
+    }
     draw();
+  }
+  function cancelText() {
+    const inp = textInput; if (!inp) return;
+    textInput = null; editing = -1;
+    inp.remove(); draw();
   }
 
   const lastColor = {};   // 도구별 마지막 색 (형광펜은 노랑, 나머지는 빨강이 기본)
@@ -241,6 +312,7 @@
     if (tool !== 'select') lastColor[tool] = $('edColor').value;
     if (t !== 'select') $('edColor').value = lastColor[t] || (t === 'highlight' ? '#ffe14d' : '#ff3b30');
     commitText(); cropRect = null; drag = null; if (t !== 'select') sel = -1; tool = t; draw();
+    cv.title = t === 'select' || t === 'text' ? '글자를 클릭하면 다시 수정할 수 있어요' : '';
     for (const b of $('edTools').children) b.classList.toggle('on', b.dataset.tool === t);
     cv.style.cursor = t === 'text' ? 'text' : t === 'select' ? 'default' : 'crosshair';
   }
@@ -251,27 +323,54 @@
     const s = shapes[sel]; if (!s) return;
     $('edColor').value = s.color;
     if (s.t === 'step') $('edSize').value = String(s.size);
-    else if (s.t === 'text') { $('edSize').value = String(s.size); $('edBgOn').checked = !!s.bg; if (s.bg) $('edBg').value = s.bg; }
+    else if (s.t === 'text') {
+      $('edSize').value = String(s.size); $('edBgOn').checked = !!s.bg; if (s.bg) $('edBg').value = s.bg;
+      for (const k of Object.keys(style)) style[k] = !!s[k];
+      showStyle();
+    }
     else $('edWidth').value = String(s.w);
   }
   function applyToSel(fn) {
     if (sel < 0 || !shapes[sel]) return;
     pushUndo(); fn(shapes[sel]); draw();
   }
-  $('edColor').addEventListener('change', () => applyToSel((s) => { s.color = $('edColor').value; }));
+  const sizeValue = () => Math.min(400, Math.max(8, Number($('edSize').value) || 28));
+  // 글자 설정 적용: 입력 중이면 입력칸에, 아니면 선택한 주석에
+  function applyText(fn) {
+    if (textInput) { fn(textInput._pt); styleInput(); }
+    else if (sel >= 0 && shapes[sel] && shapes[sel].t === 'text') applyToSel(fn);
+  }
+  const showStyle = () => { for (const b of $('edStyle').children) { b.classList.toggle('on', style[b.dataset.style]); b.setAttribute('aria-pressed', String(style[b.dataset.style])); } };
+  function toggleStyle(k) {
+    style[k] = !style[k]; showStyle();
+    applyText((s) => { s[k] = style[k]; });
+  }
+  $('edStyle').addEventListener('mousedown', (e) => e.preventDefault());   // 입력 중인 칸의 커서를 유지
+  $('edStyle').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) toggleStyle(b.dataset.style); });
+  const colorChange = () => {
+    if (textInput) applyText((s) => { s.color = $('edColor').value; });
+    else applyToSel((s) => { s.color = $('edColor').value; });
+  };
+  $('edColor').addEventListener('input', () => { if (textInput) colorChange(); });
+  $('edColor').addEventListener('change', colorChange);
   $('edWidth').addEventListener('change', () => applyToSel((s) => { if (s.t !== 'text') s.w = Number($('edWidth').value); }));
-  $('edSize').addEventListener('change', () => applyToSel((s) => { if (s.t === 'text' || s.t === 'step') s.size = Number($('edSize').value); }));
-  const bgChange = () => applyToSel((s) => { if (s.t === 'text') s.bg = $('edBgOn').checked ? $('edBg').value : null; });
+  $('edSize').addEventListener('input', () => { if (textInput) applyText((s) => { s.size = sizeValue(); }); });
+  $('edSize').addEventListener('change', () => {
+    $('edSize').value = String(sizeValue());
+    if (textInput) applyText((s) => { s.size = sizeValue(); });
+    else if (sel >= 0 && shapes[sel] && (shapes[sel].t === 'text' || shapes[sel].t === 'step')) applyToSel((s) => { s.size = sizeValue(); });
+  });
+  const bgChange = () => applyText((s) => { s.bg = $('edBgOn').checked ? $('edBg').value : null; });
   $('edBgOn').addEventListener('change', bgChange);
   $('edBg').addEventListener('change', bgChange);
   const delSel = () => { if (sel < 0) return; pushUndo(); shapes.splice(sel, 1); sel = -1; draw(); };
 
   const doUndo = () => { commitText(); if (!undo.length) return; redo.push(snap0()); restore(undo.pop()); };
-  const doRedo = () => { if (!redo.length) return; undo.push(snap0()); restore(redo.pop()); };
+  const doRedo = () => { commitText(); if (!redo.length) return; undo.push(snap0()); restore(redo.pop()); };
   $('edUndo').addEventListener('click', doUndo);
   $('edRedo').addEventListener('click', doRedo);
 
-  function close() { sel = -1; drag = null; commitText(); $('editor').hidden = true; base = null; shapes = []; undo = []; redo = []; draft = cropRect = null; }
+  function close() { commitText(); sel = -1; drag = null; $('editor').hidden = true; base = null; shapes = []; undo = []; redo = []; draft = cropRect = null; }
   $('edCancel').addEventListener('click', close);
   $('edSave').addEventListener('click', async () => {
     commitText();
@@ -286,7 +385,9 @@
 
   window.addEventListener('keydown', (e) => {
     if ($('editor').hidden) return;
-    if (e.target.tagName === 'INPUT' && e.target.className === 'tin') return;
+    if (e.target.className === 'tin') return;
+    if (textInput && e.key === 'Escape') { e.preventDefault(); cancelText(); return; }
+    if ((e.ctrlKey || e.metaKey) && ['b', 'i', 'u'].includes(e.key.toLowerCase())) { e.preventDefault(); toggleStyle({ b: 'bold', i: 'italic', u: 'underline' }[e.key.toLowerCase()]); return; }
     const k = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); }
     else if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); doRedo(); }
@@ -307,7 +408,8 @@
     base = document.createElement('canvas');
     base.width = img.naturalWidth; base.height = img.naturalHeight;
     base.getContext('2d').drawImage(img, 0, 0);
-    baseId = id; shapes = []; undo = []; redo = []; draft = cropRect = null; sel = -1; drag = null;
+    baseId = id; shapes = []; undo = []; redo = []; draft = cropRect = null; sel = -1; drag = null; editing = -1;
+    showStyle();
     cv.width = base.width; cv.height = base.height;
     $('editor').hidden = false;
     fit();
