@@ -44,7 +44,7 @@ test('Help opens the bundled OCR license notice and describes the actual OCR eng
 
 test('Store notice lists the included OCR models and runtime license sources', () => {
   const notices = read('store/THIRD_PARTY_NOTICES.txt');
-  assert.match(notices, /CaptureBox 1\.5\.3/);
+  assert.ok(notices.includes(`CaptureBox ${packageJson.version}`), 'notices must name the current version');
   assert.match(notices, /package-lock\.json 자체는 앱에 포함되지 않습니다/);
   for (const item of [
     'PP-OCRv5_mobile_det_onnx',
