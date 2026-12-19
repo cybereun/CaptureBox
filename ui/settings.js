@@ -61,7 +61,7 @@
   });
   $('setClose').addEventListener('click', () => ($('settings').hidden = true));
   $('settings').addEventListener('click', (e) => { if (e.target === $('settings')) $('settings').hidden = true; });
-  window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('settings').hidden) $('settings').hidden = true; });
+  window.addEventListener('keydown', (e) => { if (!$('work').open && e.key === 'Escape' && !$('settings').hidden) $('settings').hidden = true; });
 
   async function loadStore(r) {
     const i = r || (await snap.getStore());

@@ -59,24 +59,69 @@ function findShift(prev, next, hint) {
   return { status: 'added', shift: bestShift, score: best };
 }
 
+// Fixed toolbars don't move with the page. Only remove stable rows from matching,
+// keeping the top of the first frame and the bottom of the last frame in the output.
+function stationaryEdges(a,b) {
+  const {width,height} = a;
+  const stride = width*4;
+  const same = y => {
+    const start = y*stride;
+    return a.data.subarray(start,start+stride).equals(b.data.subarray(start,start+stride));
+  };
+  const cap = Math.floor(height*0.32);
+  let top = 0, bottom = 0;
+  while (top < cap && same(top)) top++;
+  while (bottom < cap && same(height-1-bottom)) bottom++;
+  return {top:top>=4 ? top : 0, bottom:bottom>=4 ? bottom : 0};
+}
+function matchPage(prev,next,hint) {
+  const {top,bottom} = stationaryEdges(prev,next);
+  const original = findShift(prev,next,hint);
+  if ((!top && !bottom) || original.status==='end') return {...original,bottom:0};
+  const crop = f => ({...f,height:f.height-top-bottom,data:f.data.subarray(top*f.width*4,(f.height-bottom)*f.width*4)});
+  const inner = findShift(crop(prev),crop(next),hint);
+  if (inner.status==='added' && (original.status!=='added' || inner.score + 0.05 < original.score))
+    return {...inner,top,bottom};
+  return {...original,bottom:0};
+}
+
 class Stitcher {
-  constructor(first) {
+  constructor(first, options={}) {
     this.width = first.width;
     this.height = first.height;
     this.last = first;
     this.parts = [first.data];
+    this.onSplit = options.onSplit;
+    this.maxHeight = options.maxHeight || MAX_HEIGHT;
+    this.emitted = 0;
     this.totalHeight = first.height;
     this.hint = Math.floor(first.height * 0.6);
   }
 
   add(frame) {
     if (frame.width !== this.width || frame.height !== this.height) return { status: 'nomatch' };
-    const r = findShift(this.last, frame, this.hint);
+    const r = matchPage(this.last, frame, this.hint);
     if (r.status !== 'added') return r;
-    if (this.totalHeight + r.shift > MAX_HEIGHT) return { status: 'limit' };
     const stride = this.width * 4;
-    this.parts.push(frame.data.subarray((frame.height - r.shift) * stride));
-    this.totalHeight += r.shift;
+    if (!this.onSplit && this.totalHeight + r.shift > this.maxHeight) return {status:'limit'};
+    // Replace the previous fixed footer before appending newly exposed rows.
+    let remove = Math.min(r.bottom,this.totalHeight);
+    this.totalHeight -= remove;
+    while (remove) {
+      const last = this.parts.pop();
+      const rows = last.length/stride;
+      if (rows > remove) this.parts.push(last.subarray(0,(rows-remove)*stride));
+      remove -= Math.min(rows,remove);
+    }
+    const rows = r.shift + r.bottom;
+    if (this.totalHeight + rows > this.maxHeight) {
+      this.onSplit(this.result());
+      this.emitted += this.totalHeight;
+      this.totalHeight = 0;
+      this.parts = [];
+    }
+    this.parts.push(Buffer.from(frame.data.subarray((frame.height - rows) * stride)));
+    this.totalHeight += rows;
     this.last = frame;
     this.hint = r.shift;
     return r;
@@ -87,4 +132,4 @@ class Stitcher {
   }
 }
 
-module.exports = { Stitcher, findShift };
+module.exports = { Stitcher, findShift, matchPage };

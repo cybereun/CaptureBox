@@ -69,13 +69,21 @@ function run(label, args, env) {
   return { label, report, userData };
 }
 
-const first = run('일반 시작', [], { CB_SELFTEST_SEED: '1' });
+const transferPassword = require('node:crypto').randomUUID();
+const first = run('일반 시작', [], { CB_SELFTEST_SEED: '1', CB_TEST_PASSWORD: transferPassword });
 const second = run('별도 앱 프로필 · 자동 실행(--hidden) 시작', ['--hidden'], {
   CB_SELFTEST_HIDDEN: '1',
   CB_SELFTEST_EXPECT_SHARED: '1',
   CB_SELFTEST_EXPECT_DIR: path.join(first.userData || '', 'assets'),
 });
 const runs = [first, second];
+const freshProfile = fs.mkdtempSync(path.join(os.tmpdir(),'cb-verify-fresh-'));
+if (!process.env.CB_SELFTEST_ONLY && first.userData) {
+  runs.push(run('새 보관함 복원', ['--hidden'],{
+    CB_SELFTEST_HIDDEN:'1', CB_SELFTEST_PROFILE_ROOT:freshProfile,
+    CB_TEST_RESTORE:path.join(first.userData,'v2.cbpack'),CB_TEST_PASSWORD:transferPassword,
+  }));
+}
 
 const ICON = { pass: '✔', fail: '✘', warn: '△' };
 let failed = 0, warned = 0;
@@ -91,5 +99,6 @@ for (const r of runs) {
 }
 console.log(`\n결과: ${failed ? `실패 ${failed}개` : '모두 통과'}${warned ? ` (경고 ${warned}개)` : ''}`);
 for (const r of runs) if (r.userData) { try { removeVerificationDirectory(r.userData); } catch { /* 무시 */ } }
+try { removeVerificationDirectory(freshProfile); } catch { /* 무시 */ }
 try { removeVerificationDirectory(sharedProfile); } catch { /* 무시 */ }
 process.exit(failed ? 1 : 0);

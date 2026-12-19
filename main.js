@@ -8,6 +8,8 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { isSamePhysicalPath, isPathWithin } = require('./store-paths');
+const { updateLibrary, validateProject, remapBackup, privacyCandidates } = require('./library');
+const { writeBackup, readBackup, exportPDF, exportName } = require('./exchange');
 const { Stitcher } = require('./stitch');
 const { openVault } = require('./vault');
 const { migrateIndexedFiles, resolveCaptureDirectory, resolveFallbackDirectory, shouldMigrateIndexedFiles } = require('./store-migration');
@@ -51,6 +53,7 @@ let settings = { autoCopy: true, clipOnly: false };
 let storeError = '';
 let storeReady = false;
 let storeTransition = false;
+let exchangeBusy = false;
 let storeInitialization = null;
 const defaultDir = () => process.env.CB_SELFTEST
   ? path.join(packageUserDataDir, 'selftest-captures')
@@ -195,6 +198,7 @@ async function retryStore() {
 /* 저장 폴더 변경: 기존 에셋을 새 폴더로 복사(성공 후 원본 삭제)하고, 새 폴더에 있던 에셋과 합친다. */
 async function moveStore(newDir) {
   assertStoreMutable();
+  if (exchangeBusy) throw new Error('파일 작업이 끝난 뒤 다시 시도하세요.');
   if (storeTransition) throw new Error('CaptureBox storage is already being moved');
   storeTransition = true;
   try { return await performStoreMove(newDir); }
@@ -203,7 +207,7 @@ async function moveStore(newDir) {
 
 async function performStoreMove(newDir) {
   assertStoreReady();
-  if (busy) throw new Error('Wait for the current capture to finish before moving the CaptureBox folder');
+  if (busy || indexing) throw new Error('캡처 또는 본문 인식이 끝난 뒤 폴더를 변경하세요.');
   newDir = path.resolve(newDir);
   if (isPathWithin(newDir, temporaryExportsDir)) throw new Error('Choose a folder outside the CaptureBox temporary export folder');
   if (isSamePhysicalPath(newDir, assetsDir)) return { ok: true };
@@ -269,10 +273,15 @@ async function performStoreMove(newDir) {
   return { ok: true };
 }
 
+function thumbnail(image) {
+  const {width,height} = image.getSize();
+  const top = height > width * 2 ? image.crop({x:0,y:0,width,height:width * 2}) : image;
+  return width > 360 ? top.resize({ width: 360, quality: 'good' }) : top;
+}
 async function makeThumbnailBytes(bytes) {
   const image = nativeImage.createFromBuffer(bytes);
   if (image.isEmpty()) throw new Error('CaptureBox thumbnail source image is invalid');
-  return (image.getSize().width > 360 ? image.resize({ width: 360, quality: 'good' }) : image).toPNG();
+  return thumbnail(image).toPNG();
 }
 
 function writeTemporaryExport(id) {
@@ -292,6 +301,7 @@ const storeInfo = () => ({ ready: storeReady, dir: assetsDir || '', isDefault: !
 const assertStoreReady = () => { if (!storeReady || !vault) throw new Error(storeError || 'CaptureBox 보관함을 먼저 복구해야 합니다'); };
 const assertStoreMutable = () => {
   assertStoreReady();
+  if (exchangeBusy) throw new Error('파일 작업이 끝난 뒤 다시 시도하세요.');
   if (storeTransition) throw new Error('CaptureBox 보관함 폴더를 옮기는 중입니다. 잠시 후 다시 시도해 주세요.');
 };
 const imgPath = (id) => path.join(assetsDir, `${id}.cbx`);
@@ -321,7 +331,7 @@ function assetExportBytes(id, format) {
   throw new Error('지원하지 않는 이미지 형식입니다');
 }
 
-const view = (a) => ({ ...a, url: `capturebox-asset://asset/${encodeURIComponent(a.id)}?kind=image`, thumbUrl: `capturebox-asset://asset/${encodeURIComponent(a.id)}?kind=thumb` });
+const view = ({ project, draft, ...a }) => ({ ...a, hasDraft: !!draft, sourceId: project?.sourceId || a.id, url: `capturebox-asset://asset/${encodeURIComponent(a.id)}?kind=image`, thumbUrl: `capturebox-asset://asset/${encodeURIComponent(a.id)}?kind=thumb` });
 const findAsset = (id) => typeof id === 'string' && /^[a-z0-9]{6,32}$/i.test(id) ? assets.find((a) => a.id === id) : undefined;
 function reportAssetError(id, error) {
   const asset = findAsset(id);
@@ -336,15 +346,15 @@ function stamp() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}.${p(d.getMinutes())}.${p(d.getSeconds())}`;
 }
 
-function addAsset(img, mode) {
+function addAsset(img, mode, extra = {}) {
   assertStoreMutable();
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const { width, height } = img.getSize();
   try {
     vault.writeFileAtomic(imgPath(id), img.toPNG());
-    const thumb = width > 360 ? img.resize({ width: 360, quality: 'good' }) : img;
+    const thumb = thumbnail(img);
     vault.writeFileAtomic(thumbPath(id), thumb.toPNG());
-    const asset = { id, name: `${MODE_LABEL[mode]} ${stamp()}`, mode, width, height, createdAt: Date.now() };
+    const asset = { id, name: `${MODE_LABEL[mode]} ${stamp()}`, mode, width, height, createdAt: Date.now(), ...extra };
     assets.unshift(asset);
     try { saveIndex(); } catch (error) { assets.shift(); throw error; }
     return asset;
@@ -375,8 +385,8 @@ async function grabDisplay(d) {
 }
 
 /* ---------- 알림 배지 (카운트다운 / 스크롤 진행) ---------- */
-function createBadge(display, avoid) {
-  const w = 220, h = 52, m = 12;
+function createBadge(display, avoid, onStop) {
+  const w = onStop ? 214 : 220, h = onStop ? 134 : 52, m = 12;
   const b = display.workArea;
   const corners = [
     { x: b.x + b.width - w - m, y: b.y + m },
@@ -385,19 +395,28 @@ function createBadge(display, avoid) {
     { x: b.x + m, y: b.y + b.height - h - m },
   ];
   const hit = (c) => avoid && c.x < avoid.x + avoid.width && c.x + w > avoid.x && c.y < avoid.y + avoid.height && c.y + h > avoid.y;
-  const pos = corners.find((c) => !hit(c));
-  if (!pos) return { set() {}, close() {} };
+  const free = corners.find(c=>!hit(c));
+  const pos = free || corners[1];
   const bw = new BrowserWindow({
     x: pos.x, y: pos.y, width: w, height: h, frame: false, resizable: false, focusable: false,
     skipTaskbar: true, alwaysOnTop: true, show: false, webPreferences: { sandbox: true },
   });
   bw.setAlwaysOnTop(true, 'screen-saver');
-  const html = '<body style="margin:0;display:flex;align-items:center;justify-content:center;height:100vh;' +
-    'background:#1f2430;color:#fff;font:600 16px \'Segoe UI\',\'Malgun Gothic\',sans-serif;border:1px solid #4c8dff;box-sizing:border-box"></body>';
-  bw.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).then(() => bw.showInactive());
+  const controls = onStop ? '<div style="display:flex;gap:10px;align-items:center"><img id="thumb" style="width:72px;height:98px;object-fit:contain"><div><span id="label"></span><br><button onclick="document.title=\'stop\'" style="margin-top:10px;border:0;border-radius:6px;padding:6px 12px">중지 · Esc</button></div></div>' : '<span id="label"></span>';
+  const html = '<body style="margin:0;display:grid;place-items:center;height:100vh;background:#17233a;color:white;font:600 13px Malgun Gothic,sans-serif">' + controls + '</body>';
+  bw.on('page-title-updated', (e,t) => { if (t === 'stop' && onStop) onStop(); });
+  let hidden = false;
+  const loaded = bw.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).then(() => {
+    if (!hidden && !bw.isDestroyed()) bw.showInactive();
+  }).catch(()=>{});
   return {
-    set: (t) => { if (!bw.isDestroyed()) bw.webContents.executeJavaScript(`document.body.textContent=${JSON.stringify(t)}`).catch(() => {}); },
-    close: () => { if (!bw.isDestroyed()) bw.destroy(); },
+    set: (t,img) => loaded.then(() => {
+      if (!bw.isDestroyed()) return bw.webContents.executeJavaScript('document.getElementById("label").innerText=' + JSON.stringify(t) +
+        (img ? ';document.getElementById("thumb").src='+JSON.stringify(img) : '')).catch(()=>{});
+    }),
+    async before() { if (!free && !bw.isDestroyed()) { hidden = true; bw.hide(); await sleep(90); } },
+    after() { if (!free && !bw.isDestroyed()) { hidden = false; bw.showInactive(); } },
+    close() { if (!bw.isDestroyed()) bw.destroy(); }
   };
 }
 
@@ -493,13 +512,16 @@ function startInput() {
   });
 }
 
-async function scrollCapture(sel, log) {
+async function scrollCapture(sel, log, onPart) {
   const { display: d, rect, crop } = sel;   // log: 진단용 배열(선택). 단계마다 상태를 기록한다
   const sf = d.scaleFactor;
   const regionDip = { x: d.bounds.x + rect.x, y: d.bounds.y + rect.y, width: rect.w, height: rect.h };
   const center = screen.dipToScreenPoint({ x: regionDip.x + rect.w / 2, y: regionDip.y + rect.h / 2 });
 
-  const badge = createBadge(d, regionDip);
+  let stopped = false, reason = '최대 스크롤 횟수에 도달했습니다.';
+  const stop = () => { stopped = true; };
+  const esc = globalShortcut.register('Escape', stop);
+  const badge = createBadge(d, regionDip, stop);
   badge.set('스크롤 캡처 준비 중…');
   let input;
   try {
@@ -508,55 +530,84 @@ async function scrollCapture(sel, log) {
     await sleep(300);
 
     const grabCrop = async () => {
-      const c = (await grabDisplay(d)).crop(crop);
+      await badge.before();
+      let c;
+      try { c = (await grabDisplay(d)).crop(crop); } finally { badge.after(); }
       const { width, height } = c.getSize();
       return { data: c.toBitmap(), width, height };
     };
     const first = await grabCrop();
-    const st = new Stitcher(first);
+    const imageOf = out => nativeImage.createFromBitmap(out.data, {width:out.width,height:out.height});
+    const st = new Stitcher(first, {
+      maxHeight: Math.max(first.height, Math.min(30000,Math.floor(36000000/first.width))),
+      onSplit: onPart ? part => onPart(imageOf(part)) : undefined
+    });
+    const preview = () => {
+      const stride = st.width * 4;
+      const height = Math.min(450,st.totalHeight);
+      const sample = Buffer.alloc(stride * height);
+      let offset = 0, index = 0;
+      for (let y = 0; y < height; y++) {
+        const row = Math.floor(y * st.totalHeight / height) * stride;
+        while (row >= offset+st.parts[index].length) offset += st.parts[index++].length;
+        st.parts[index].copy(sample,y*stride,row-offset,row-offset+stride);
+      }
+      const width = Math.max(12, Math.min(100,Math.round(st.width * 140/st.totalHeight)));
+      return imageOf({width:st.width,height,data:sample}).resize({width,height:140,quality:'good'}).toDataURL();
+    };
+    badge.set('스크롤 중',preview());
     const target = 0.6 * first.height;
     let notches = 2;
     let step = 0;
     let nudges = 0;
 
-    for (let guard = 0; guard < 120; guard++) {
+    for (let guard = 0; guard < 120 && !stopped; guard++) {
       await input.send(`wheel ${-notches}`);
       await sleep(450);
       let r = st.add(await grabCrop());
       if (log) log.push(`g${guard} wheel${-notches} → ${r.status}${r.shift ? ' shift=' + r.shift : ''}${r.score !== undefined ? ' score=' + r.score.toFixed(2) : ''}`);
 
       if (r.status === 'end') { // 스크롤 애니메이션·렌더링 지연일 수 있어 여러 번 더 기다리며 확인 (진짜 끝일 때만 약 2초 더 걸림)
-        for (let k = 0; k < 3 && r.status === 'end'; k++) {
+        for (let k = 0; k < 3 && !stopped && r.status === 'end'; k++) {
           await sleep(700);
           r = st.add(await grabCrop());
           if (log) log.push(`   재확인${k + 1} → ${r.status}${r.shift ? ' shift=' + r.shift : ''}`);
         }
         // 아직 한 번도 스크롤되지 않았다면 첫 휠이 창에 전달되지 않았을 수 있다 — 커서를 살짝 흔들어 다시 시도한다
-        if (r.status === 'end' && step === 0 && nudges < 2) {
+        if (!stopped && r.status === 'end' && step === 0 && nudges < 2) {
           nudges++;
           await input.send(`move ${Math.round(center.x) + 2} ${Math.round(center.y) + 2}`);
           await input.send(`move ${Math.round(center.x)} ${Math.round(center.y)}`);
           await sleep(300);
           continue;
         }
-        if (r.status === 'end') break;
+        if (r.status === 'end') { reason = step ? '' : '스크롤 이동을 확인하지 못했습니다.'; break; }
       }
-      if (r.status === 'limit') break;
+      if (r.status === 'limit') { reason = '이미지 한도에 도달했습니다.'; break; }
+      if (stopped) break;
       if (r.status === 'nomatch') {
-        if (notches <= 1) break;
-        await input.send(`wheel ${notches}`); // 되돌린 뒤 더 작게 재시도
-        await sleep(450);
-        notches = Math.max(1, Math.floor(notches / 2));
-        continue;
+        if (notches <= 1) {
+          // Wait once more for a late layout, then return to the previous good overlap.
+          await sleep(350);
+          r = st.add(await grabCrop());
+          if (r.status !== 'added') { reason = '페이지를 연결하지 못했습니다.'; break; }
+        } else {
+          await input.send(`wheel ${notches}`); // 되돌린 뒤 더 작게 재시도
+          await sleep(450);
+          notches = Math.max(1, Math.floor(notches / 2));
+          continue;
+        }
       }
       step++;
-      badge.set(`스크롤 캡처 중… ${step}`);
+      badge.set('스크롤 ' + step + '회\n' + (st.emitted + st.totalHeight).toLocaleString()+' px',preview());
       notches = Math.max(1, Math.min(30, Math.round((target / r.shift) * notches)));
     }
 
-    const out = st.result();
-    return nativeImage.createFromBitmap(out.data, { width: out.width, height: out.height });
+    const image = imageOf(st.result());
+    if (onPart) return {image, reason:stopped ? '사용자가 중지했습니다.' : reason};
+    return image;
   } finally {
+    if (esc) globalShortcut.unregister('Escape');
     badge.close();
     if (input) input.close();
   }
@@ -587,15 +638,16 @@ async function finishClipOnly(img, mode) {
 }
 
 async function finish(img, mode) {
-  if (settings.clipOnly) return finishClipOnly(img, mode);
+  if (settings.clipOnly && !settings.privacy) return finishClipOnly(img, mode);
   const a = addAsset(img, mode);
-  if (settings.autoCopy) await copyImage(img);
+  if (settings.autoCopy && !settings.privacy) await copyImage(img);
   win.show();
   win.focus();
-  win.webContents.send('assets:changed', { select: a.id, toast: settings.autoCopy ? '캡처 완료 · 클립보드에 복사됨' : '캡처 완료' });
+  win.webContents.send('assets:changed', { select: a.id, toast: settings.privacy ? '보호 모드 · 검토 후 공유하세요' : settings.autoCopy ? '캡처 완료 · 클립보드에 복사됨' : '캡처 완료' });
 }
 
 async function runCapture(mode, delay = 0) {
+  if (exchangeBusy) { notify({toast:'파일 작업 중입니다.'}); return false; }
   if (storeTransition) {
     if (win && !win.isDestroyed()) win.webContents.send('assets:changed', { toast: '보관함 폴더를 옮기는 중입니다. 잠시 후 다시 시도해 주세요.' });
     return false;
@@ -618,8 +670,28 @@ async function runCapture(mode, delay = 0) {
       const sel = await pickRegion(mode);
       if (sel) {
         await sleep(250);
-        const img = mode === 'region' ? sel.shot.crop(sel.crop) : await scrollCapture(sel);
-        await finish(img, mode);
+        if (mode === 'region') await finish(sel.shot.crop(sel.crop),mode);
+        else {
+          const parts = [];
+          const name = '스크롤 ' + stamp();
+          const savePart = image => {
+            const part = addAsset(image,mode,{name:name+' · '+(parts.length+1),partial:'캡처가 중단되었습니다.'});
+            parts.push(part.id);
+          };
+          try {
+            const {image,reason} = await scrollCapture(sel,null,savePart);
+            if (parts.length || reason) {
+              savePart(image);
+              const ids = new Set(parts);
+              commitAssets(assets.map(a=>ids.has(a.id)?{...a,partial:reason || undefined}:a));
+              win.show(); win.focus();
+              notify({select:parts[0],toast:(reason ? '부분 캡처 · '+reason : '스크롤 캡처 완료')+' · '+parts.length+'장 저장'});
+            } else await finish(image,mode);
+          } catch (e) {
+            if (parts.length) { win.show(); notify({select:parts[0]}); }
+            throw e;
+          }
+        }
         done = true;
       }
     }
@@ -633,6 +705,28 @@ async function runCapture(mode, delay = 0) {
 }
 
 /* ---------- IPC ---------- */
+function notify(data) {
+  if (win && !win.isDestroyed()) win.webContents.send('assets:changed', data);
+}
+function sharable(id) {
+  const a = findAsset(id);
+  if (!a || a.deletedAt) return false;
+  if (settings.privacy && !a.reviewed) {
+    notify({toast:'보호 모드에서는 편집기에서 가림을 확인한 편집본만 공유할 수 있습니다.'});
+    return false;
+  }
+  return true;
+}
+function commitAssets(next) {
+  const old = assets;
+  assets = next;
+  try { saveIndex(); } catch (error) { assets = old; throw error; }
+}
+function patchAsset(id, data) {
+  assertStoreMutable();
+  if (!findAsset(id)) throw new Error('캡처를 찾을 수 없습니다.');
+  commitAssets(assets.map(a => a.id === id ? {...a, ...data} : a));
+}
 ipcMain.handle('assets:list', () => storeReady ? assets.map(view) : []);
 ipcMain.handle('settings:get', () => settings);
 ipcMain.handle('settings:set', (_e, patch) => {
@@ -657,7 +751,7 @@ ipcMain.handle('capture:window', async (_e, id) => {
   const s = srcs.find((x) => x.id === id);
   if (!s || s.thumbnail.isEmpty()) return { ok: false, message: '창을 캡처할 수 없습니다 (최소화된 창일 수 있어요)' };
   const a = addAsset(s.thumbnail, 'window');
-  const copied = settings.autoCopy || settings.clipOnly;
+  const copied = !settings.privacy && (settings.autoCopy || settings.clipOnly);
   if (copied) await copyImage(s.thumbnail);
   return { ok: true, select: a.id, toast: copied ? '창 캡처 완료 · 클립보드에 복사됨' : '창 캡처 완료' };
 });
@@ -671,35 +765,48 @@ ipcMain.handle('asset:rename', (_e, id, name) => {
     try { saveIndex(); } catch (error) { a.name = previous; throw error; }
   }
 });
-ipcMain.handle('asset:delete', (_e, id) => {
+function changeAssets(ids, action, payload) {
   assertStoreMutable();
-  const i = assets.findIndex((a) => a.id === id);
-  if (i < 0) return;
-  const [removed] = assets.splice(i, 1);
-  try { saveIndex(); } catch (error) { assets.splice(i, 0, removed); throw error; }
-  for (const f of [imgPath(id), thumbPath(id)]) vault.removeFile(f);
+  if (!Array.isArray(ids)) throw new Error('선택 항목을 확인하세요.');
+  const wanted = new Set(ids);
+  const matches = assets.filter(a => wanted.has(a.id));
+  const next = updateLibrary(assets, ids, action, payload);
+  commitAssets(next);
+  if (action === 'purge') {
+    for (const a of matches) for (const file of [imgPath(a.id),thumbPath(a.id)]) vault.removeFile(file);
+  }
+  return matches.length;
+}
+ipcMain.handle('asset:delete', (_e,id) => changeAssets([id],'trash'));
+ipcMain.handle('assets:deleteMany', (_e,ids) => changeAssets(ids,'trash'));
+ipcMain.handle('assets:change', (_e,ids,action,payload) => changeAssets(ids,action,payload));
+ipcMain.handle('asset:project', (_e,id) => {
+  assertStoreReady();
+  const a = findAsset(id);
+  if (!a || a.deletedAt) throw new Error('편집할 캡처를 찾지 못했습니다.');
+  const source = findAsset(a.project?.sourceId || id);
+  if (!source) throw new Error('원본을 찾을 수 없습니다.');
+  return { name:a.name, sourceId:source.id, project:a.project, draft:a.draft, width:source.width, height:source.height };
 });
-ipcMain.handle('assets:deleteMany', (_e, ids) => {
-  assertStoreMutable();
-  const set = new Set(Array.isArray(ids) ? ids : []);
-  const gone = assets.filter((a) => set.has(a.id));
-  if (!gone.length) return 0;
-  const previous = assets;
-  assets = assets.filter((a) => !set.has(a.id));
-  try { saveIndex(); } catch (error) { assets = previous; throw error; }
-  for (const a of gone) for (const f of [imgPath(a.id), thumbPath(a.id)]) vault.removeFile(f);
-  return gone.length;
+function checkProject(a, project) {
+  if (!a || a.deletedAt || (a.project?.sourceId || a.id) !== project?.sourceId) throw new Error('편집 원본을 확인하세요.');
+  return validateProject(project,findAsset(project.sourceId));
+}
+ipcMain.handle('asset:draft', (_e,id,project) => {
+  if (project) checkProject(findAsset(id),project);
+  patchAsset(id,{draft:project || undefined});
+  return true;
 });
 ipcMain.handle('asset:copy', async (_e, id) => {
   assertStoreReady();
-  if (!findAsset(id)) return;
+  if (!sharable(id)) return;
   try { await copyImage(nativeImage.createFromBuffer(readAsset(id))); return true; }
   catch (error) { reportAssetError(id, error); return false; }
 });
 ipcMain.handle('asset:save', async (_e, id) => {
   assertStoreReady();
   const a = findAsset(id);
-  if (!a) return false;
+  if (!a || !sharable(id)) return false;
   try {
     const r = await dialog.showSaveDialog(win, {
       // 이름 속 점(시각 22.11.12 등)은 윈도우가 확장자로 착각해 .png/.jpg 가 붙지 않을 수 있으므로 쓰지 않는다.
@@ -722,18 +829,47 @@ ipcMain.handle('asset:dataUrl', (_e, id) => {
   try { return 'data:image/png;base64,' + readAsset(id).toString('base64'); }
   catch (error) { reportAssetError(id, error); return null; }
 });
-ipcMain.handle('asset:addEdited', (_e, baseId, dataUrl) => {
+ipcMain.handle('asset:addEdited', (_e, baseId, dataUrl, project, reviewed = false) => {
   assertStoreMutable();
-  const img = nativeImage.createFromDataURL(dataUrl);
-  if (img.isEmpty()) return null;
   const base = findAsset(baseId);
-  const a = addAsset(img, 'edit');
-  if (base) { a.name = `${base.name} (편집)`; saveIndex(); }
-  return a.id;
+  if (!base || base.deletedAt) throw new Error('편집 원본이 없습니다.');
+  const img = nativeImage.createFromDataURL(dataUrl);
+  if (img.isEmpty()) throw new Error('편집 이미지가 비어 있습니다. 크기를 확인하세요.');
+  if (project) {
+    checkProject(base, project);
+    const size = img.getSize();
+    if (project.crop.w !== size.width || project.crop.h !== size.height) throw new Error('편집 크기가 일치하지 않습니다.');
+  }
+  const clean = base.name.replace(/ \(편집(?: \d+)?\)$/, '');
+  const revisions = assets.filter(a => a.project?.sourceId === project?.sourceId && a.project).length;
+  const oldDraft = base.draft;
+  delete base.draft;
+  let saved;
+  try {
+    saved = addAsset(img,'edit',{name:clean + ' (편집 ' + (revisions + 1) + ')',folder:base.folder,tags:base.tags,
+      project, reviewed:!!(reviewed && project)});
+  } catch (e) { base.draft = oldDraft; throw e; }
+  return saved.id;
+});
+ipcMain.handle('asset:restoreVersion', (_e,id) => {
+  const a = findAsset(id);
+  if (!a || a.deletedAt) throw new Error('복원할 버전을 선택하세요.');
+  const project = a.project || {sourceId:id,crop:{x:0,y:0,w:a.width,h:a.height},shapes:[]};
+  checkProject(a,project);
+  const image = nativeImage.createFromBuffer(readAsset(id));
+  if (image.isEmpty()) throw new Error('이미지를 읽지 못했습니다.');
+  const name = a.name.replace(/ \(복원 [^)]+\)$/, '') + ' (복원 ' + stamp() + ')';
+  return addAsset(image,'edit',{name,project,reviewed:!!a.reviewed,folder:a.folder,tags:a.tags,ocr:a.ocr}).id;
+});
+ipcMain.handle('asset:merge', (_e,ids, dataUrl) => {
+  if (!Array.isArray(ids) || ids.length < 2 || !ids.every(sharable)) throw new Error('합칠 이미지를 확인하세요.');
+  const img = nativeImage.createFromDataURL(dataUrl);
+  if (img.isEmpty()) throw new Error('이미지 크기가 너무 큽니다.');
+  return addAsset(img,'edit',{name:'이어 붙이기 ' + stamp(), reviewed:ids.every(id => findAsset(id).reviewed)}).id;
 });
 ipcMain.handle('asset:print', (_e, id) => {
   assertStoreReady();
-  if (!findAsset(id)) return { ok: false };
+  if (!sharable(id)) return { ok: false };
   const w = new BrowserWindow({
     width: 1000, height: 820, minWidth: 600, minHeight: 500, title: '인쇄 미리보기',
     parent: win || undefined, autoHideMenuBar: true, icon: path.join(__dirname, 'ui', 'icon.png'),
@@ -744,20 +880,96 @@ ipcMain.handle('asset:print', (_e, id) => {
 });
 ipcMain.handle('asset:reveal', (_e, id) => {
   assertStoreReady();
-  if (!findAsset(id)) return false;
+  if (!sharable(id)) return false;
   try { shell.showItemInFolder(writeTemporaryExport(id)); return true; }
   catch (error) { reportAssetError(id, error); return false; }
 });
 ipcMain.on('asset:drag', (e, id) => {
   try {
     assertStoreReady();
-    if (!findAsset(id)) return;
+    if (!sharable(id)) return;
     const filePath = writeTemporaryExport(id);
     const thumbnail = nativeImage.createFromBuffer(readThumbnail(id));
     e.sender.startDrag({ file: filePath, icon: thumbnail.resize({ width: 96 }) });
   } catch (error) {
     if (win && !win.isDestroyed()) win.webContents.send('assets:changed', { toast: `파일을 끌어 놓을 수 없습니다: ${error.message}` });
   }
+});
+
+// Backups contain the entire library, including trash and recoverable editing data.
+ipcMain.handle('library:exchange', async (_e, action, ids, password) => {
+  assertStoreMutable();
+  const progress = (done,total) => notify({progress:{done,total}});
+  const chosen = Array.isArray(ids) ? [...new Set(ids)] : [];
+  const list = chosen.map(findAsset);
+  if (action !== 'backup' && action !== 'restore' && (!chosen.length || !chosen.every(sharable))) throw new Error('내보낼 이미지를 확인하세요.');
+  if (busy || indexing) throw new Error('캡처 또는 본문 인식이 끝난 뒤 다시 시도하세요.');
+  exchangeBusy = true;
+  try {
+    const filters = [{name:'CaptureBox 암호화 백업', extensions:['cbpack']}];
+    const label = stamp().replaceAll('.','-');
+    if (action === 'restore') {
+      const r = await dialog.showOpenDialog(win,{title:'암호화 백업 복원',properties:['openFile'],filters});
+      if (r.canceled) return null;
+      const created = [];
+      let restored;
+      try {
+        await readBackup(r.filePaths[0],password,parseAssetIndex,async (old,bytes,manifest,i) => {
+          if (!restored) restored = remapBackup(manifest);
+          const a = restored[i];
+          const id = a.id;
+          if (findAsset(id) || fs.existsSync(imgPath(id)) || fs.existsSync(thumbPath(id))) throw new Error('복원 ID가 중복되었습니다.');
+          const size = nativeImage.createFromBuffer(bytes).getSize();
+          if (!size.width || size.width !== a.width || size.height !== a.height) throw new Error('백업 이미지 오류');
+          created.push(id);
+          vault.writeFileAtomic(imgPath(id), bytes);
+          if (!readAsset(id).equals(bytes)) throw new Error('복원한 이미지를 확인하지 못했습니다.');
+          vault.writeFileAtomic(thumbPath(id), await makeThumbnailBytes(bytes));
+          progress(i + 1,manifest.length);
+        });
+        if (!restored?.length) throw new Error('빈 백업입니다.');
+        exchangeBusy = false;
+        commitAssets([...restored,...assets].sort((a,b)=>b.createdAt-a.createdAt));
+      } catch (error) {
+        for (const id of created) { vault.removeFile(imgPath(id)); vault.removeFile(thumbPath(id)); }
+        throw error;
+      }
+      return {message:restored.length+'개를 복원했습니다.', reload:true};
+    }
+    if (action === 'backup' || action === 'pdf') {
+      const backup = action === 'backup';
+      if (backup && !assets.length) throw new Error('백업할 캡처가 없습니다.');
+      const r = await dialog.showSaveDialog(win,{defaultPath:'CaptureBox '+ label + (backup?'.cbpack':'.pdf'),
+        filters:backup ? filters : [{name:'PDF',extensions:['pdf']}]});
+      if (r.canceled || !r.filePath) return null;
+      const ext = backup ? '.cbpack' : '.pdf';
+      const target = r.filePath.toLowerCase().endsWith(ext) ? r.filePath : r.filePath + ext;
+      if (target !== r.filePath && fs.existsSync(target)) throw new Error('같은 이름의 파일이 있습니다. 새 이름을 지정하세요.');
+      if (isPathWithin(target, temporaryExportsDir)) throw new Error('임시 폴더 밖에 저장하세요.');
+      if (backup) await writeBackup(target,password,assets,readAsset,progress);
+      else await exportPDF(target,list,id=>assetExportBytes(id,'jpeg'),progress);
+      return {message:backup ? assets.length+'개를 암호화하여 백업했습니다.' : list.length+'쪽 PDF를 저장했습니다.'};
+    }
+    if (!['png','jpg'].includes(action)) throw new Error('지원하지 않는 작업입니다.');
+    const r = await dialog.showOpenDialog(win,{title:'내보낼 폴더 선택',properties:['openDirectory','createDirectory']});
+    if (r.canceled) return null;
+    const dir = r.filePaths[0];
+    if (isPathWithin(dir,temporaryExportsDir)) throw new Error('임시 폴더 밖에 저장하세요.');
+    for (const [i,a] of list.entries()) {
+      const name = exportName(a.name,i,action);
+      let n = 0;
+      const bytes = assetExportBytes(a.id,action);
+      for (;;) {
+        try {
+          fs.writeFileSync(path.join(dir,n ? n+'-'+name : name),bytes,{flag:'wx'});
+          break;
+        } catch (e) { if (e.code !== 'EEXIST') throw e; n++; }
+      }
+      progress(i+1,list.length);
+      await sleep(0);
+    }
+    return {message:list.length+'개를 내보냈습니다.'};
+  } finally { exchangeBusy = false; }
 });
 
 /* ---------- 자동 업데이트 (GitHub Releases, 설치본에서만 동작) ---------- */
@@ -779,7 +991,7 @@ let lastCheck = 0;
 let startupRetries = 4;
 function checkUpdate() {
   if (isStore) return sendUpdate({ state: 'store' });
-  if (!app.isPackaged || !updater) return sendUpdate({ state: 'dev' });
+  if (process.env.CB_SELFTEST || !app.isPackaged || !updater) return sendUpdate({ state: 'dev' });
   if (['checking', 'downloading', 'ready'].includes(upd.state)) return;
   lastCheck = Date.now();
   sendUpdate({ state: 'checking', message: '' });
@@ -790,7 +1002,7 @@ function checkUpdate() {
 const isStore = !!process.windowsStore || process.env.CB_FORCE_STORE === '1';
 function initUpdater() {
   if (isStore) { upd.state = 'store'; return; }
-  if (!app.isPackaged || !updater) { upd.state = 'dev'; return; }
+  if (process.env.CB_SELFTEST || !app.isPackaged || !updater) { upd.state = 'dev'; return; }
   updater.autoDownload = true;
   updater.autoInstallOnAppQuit = true;
   updater.on('update-available', (i) => sendUpdate({ state: 'downloading', latest: i.version, percent: 0 }));
@@ -824,13 +1036,13 @@ ipcMain.handle('store:choose', async () => {
   const r = await dialog.showOpenDialog(win, { title: '저장할 폴더 선택', defaultPath: assetsDir, properties: ['openDirectory', 'createDirectory'] });
   if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true, ...storeInfo() };
   try { await moveStore(r.filePaths[0]); } catch (e) { return { ok: false, message: e.message, ...storeInfo() }; }
-  win.webContents.send('assets:changed', {});
+  notify({ reload:true });
   return { ok: true, ...storeInfo() };
 });
 ipcMain.handle('store:reset', async () => {
   assertStoreMutable();
   try { await moveStore(defaultDir()); } catch (e) { return { ok: false, message: e.message, ...storeInfo() }; }
-  win.webContents.send('assets:changed', {});
+  notify({ reload:true });
   return { ok: true, ...storeInfo() };
 });
 ipcMain.handle('store:open', () => { assertStoreReady(); return shell.openPath(assetsDir); });
@@ -932,7 +1144,7 @@ function pickCut(img, y0, want, width) {
   }
   return from + bestRow + 1 - y0;
 }
-async function ocrPrecise(img) {
+async function ocrPrecise(img, lines = null) {
   const run = async () => {
     const eng = await getPrecise();
     const { width, height } = img.getSize();
@@ -943,6 +1155,7 @@ async function ocrPrecise(img) {
       if (height - y > TILE * 1.15) h = pickCut(img, y, TILE, width); else h = height - y;
       const tile = y === 0 && h === height ? img : img.crop({ x: 0, y, width, height: h });
       const r = await eng.recognize({ data: tile.toBitmap(), width, height: h, bgra: true });
+      if (lines) for (const line of r.lines) lines.push({...line,y:line.y+y});
       if (r.text) parts.push(r.text);
       y += h;
     }
@@ -970,9 +1183,53 @@ ipcMain.handle('asset:ocr', async (_e, id) => {
   try {
     const r = await ocrImage(nativeImage.createFromBuffer(readAsset(id)));
     if (!r.text) return { ok: true, text: '', engine: r.engine, message: '인식된 글자가 없습니다' };
-    clipboard.writeText(r.text);
-    return { ok: true, text: r.text, engine: r.engine, note: r.note };
+    if (!settings.privacy) await clipboard.writeText(r.text);
+    if (!exchangeBusy && !storeTransition && findAsset(id)) patchAsset(id,{ocr:r.text});
+    return { ok: true, text: r.text, engine: r.engine, note: r.note, copied:!settings.privacy };
   } catch (e) { return { ok: false, message: e.message }; }
+});
+ipcMain.handle('asset:scan', async (_e,id) => {
+  const a = findAsset(id);
+  if (!a || a.deletedAt) throw new Error('캡처를 찾을 수 없습니다.');
+  const image = nativeImage.createFromBuffer(readAsset(a.project?.sourceId || id));
+  const lines = [];
+  try { await ocrPrecise(image, lines); }
+  catch { throw new Error('정밀 OCR을 실행하지 못했습니다. 완전 가림으로 직접 표시하세요.'); }
+  return privacyCandidates(lines);
+});
+
+let indexing = false, indexStop = false;
+ipcMain.handle('library:index',async (_e,on) => {
+  if (!on) { indexStop = true; return; }
+  if (indexing) return;
+  indexing = true;
+  indexStop = false;
+  const queue = assets.filter(a=>!a.deletedAt && typeof a.ocr !== 'string').map(a=>a.id);
+  let failed = 0;
+  const pending = new Map();
+  const flush = () => {
+    if (!pending.size) return;
+    assertStoreMutable();
+    commitAssets(assets.map(a => pending.has(a.id) && !a.deletedAt ? {...a,ocr:pending.get(a.id)} : a));
+    notify({indexed:[...pending]});
+    pending.clear();
+  };
+  try {
+    for (const [i,id] of queue.entries()) {
+      if (indexStop || exchangeBusy || storeTransition) break;
+      if (!findAsset(id) || findAsset(id).deletedAt) continue;
+      try {
+        const r = await ocrImage(nativeImage.createFromBuffer(readAsset(id)));
+        pending.set(id, r.text);
+      } catch { failed++; }
+      if (exchangeBusy || storeTransition) break;
+      if (pending.size >= 12) flush();
+      notify({indexProgress:[i+1,queue.length]});
+      await sleep(50);
+    }
+    if (!exchangeBusy && !storeTransition) flush();
+    return {failed};
+  } finally { indexing = false; }
 });
 ipcMain.handle('ocr:get', () => ({ mode: settings.ocrMode || 'precise', preciseAvailable: preciseStatus() }));
 ipcMain.handle('ocr:set', (_e, mode) => {
@@ -981,7 +1238,7 @@ ipcMain.handle('ocr:set', (_e, mode) => {
   saveSettings();
   return { mode: settings.ocrMode, preciseAvailable: preciseStatus() };
 });
-ipcMain.handle('text:copy', (_e, text) => { clipboard.writeText(String(text || '')); return true; });
+ipcMain.handle('text:copy', async (_e, text, id) => { if (settings.privacy && !sharable(id)) return false; await clipboard.writeText(String(text || '')); return true; });
 
 /* ---------- 화면에 고정 (핀) ---------- */
 const pins = new Set();
@@ -1020,7 +1277,7 @@ function createPin(id) {
   return pw;
 }
 const pinOf = (e) => BrowserWindow.fromWebContents(e.sender);
-ipcMain.handle('asset:pin', (_e, id) => !!createPin(id));
+ipcMain.handle('asset:pin', (_e, id) => sharable(id) && !!createPin(id));
 // 창 이동·확대는 위치만 바꾸지 않고 크기도 함께 명시한다. 배율이 다른 모니터를 지나거나 소수 배율(1.5배)에서 setPosition 만 쓰면
 // 창 크기가 다시 계산되어 끌 때마다 커지는 문제가 있었다.
 function setPinBounds(w, x, y, width, height) {

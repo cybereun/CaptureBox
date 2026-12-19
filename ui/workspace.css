@@ -1,0 +1,136 @@
+/* CaptureBox 2 desktop workspace */
+:root { --bg:#edf1f6; --surface2:#f0f3f8; --text:#1f2a40; --muted:#52617a; --accent:#295fdc; --tint:#e5edff; --line:#dce3ef; }
+@media (prefers-color-scheme:dark) {
+  :root { --bg:#10141d; --surface2:#272f3f; --text:#edf1ff; --muted:#b1bed5; --accent:#90b5ff; --tint:#253b61; --line:#343d51; }
+}
+[hidden] {display:none !important}
+body {overflow:hidden}
+button {font-weight:500}
+button:disabled {cursor:default;opacity:.52}
+button.primary,.edbar button.primary,.snav button.on {background:#285edb;color:white;border-color:#285edb}
+button.primary:hover {background:#204fc3}
+input,select {accent-color:#285edb}
+.ico,.ico-s {width:18px;height:18px;filter:none;transition:none}
+.top button:hover .ico,.ib:hover .ico-s {filter:none;transform:none}
+.top {height:58px;flex:none;gap:12px;flex-wrap:nowrap;white-space:nowrap;padding:8px 14px}
+.top .modes {gap:3px}
+.top .modes button,.top .gear,.ib,#panelToggle {padding:7px 9px;border-radius:8px;gap:7px;font-size:13px;font-weight:600;border:1px solid transparent;background:transparent;color:var(--text);display:inline-flex;align-items:center}
+.top .modes button:hover,.top .gear:hover,.ib:hover,#panelToggle:hover,#captureOptions summary:hover {background:var(--surface2);color:var(--text)}
+.top .modes [data-mode=region],.top .modes [data-mode=region]:hover {background:#285edb;color:white;padding:8px 13px}
+.top .gear {margin-left:0}
+.brand small {margin-left:0}
+#captureOptions {margin-left:auto;position:relative;font-size:13px}
+#captureOptions summary {cursor:pointer;padding:7px;border-radius:7px}
+#captureOptions.protected summary {color:var(--accent);font-weight:700}
+#captureOptions>div {position:absolute;z-index:2;top:38px;right:0;display:grid;gap:12px;padding:16px;border-radius:12px;border:1px solid var(--line);background:var(--surface);box-shadow:0 8px 28px #14234422}
+#captureOptions small {max-width:230px;white-space:normal;line-height:1.6;color:var(--muted)}
+#captureOptions .opt {color:var(--text)}
+.bar {padding:6px 10px;background:var(--surface);container-type:inline-size;flex:none}
+.actions {gap:2px;flex-wrap:nowrap}
+.ib.strong,#edit {color:var(--accent);background:var(--tint)}
+.ib.danger {color:var(--danger)}
+#zoomLabel:empty {display:none}
+#fit {font-size:12px}
+#canvas,#edStage {background:var(--bg)}
+#preview,#edCanvas {box-shadow:0 2px 8px #14244020,0 10px 25px #14244009}
+#panel {position:relative;width:clamp(264px,var(--panel-width,308px),min(540px,44vw))}
+#resizePanel {position:absolute;top:0;bottom:0;left:-4px;width:7px;cursor:ew-resize;z-index:1}
+#resizePanel:hover {background:var(--accent)}
+#panel>.phead {padding:10px 14px;border:none}
+#libraryFilters {padding:0 11px 7px}
+#query,.filters select,#work input:not([type=checkbox]),#work select {background:var(--surface);border-radius:7px;padding:6px 8px;color:var(--text);border:1px solid var(--line);min-width:0;font-size:13px}
+#query {width:100%;margin-bottom:7px}
+.filters,#itemActions {display:flex;gap:5px;align-items:center}
+.filters select {flex:1;padding:5px 2px;font-size:12px}
+.filters button {padding:6px;font-size:12px}
+#itemActions {padding:3px 11px 8px}
+#favorite {font-size:15px;padding:0 9px;color:var(--accent)}
+.selbar {flex-wrap:wrap;gap:5px}
+.selbar button {padding:3px 6px}
+#list {position:relative;display:block;padding:0;overflow-x:hidden;overflow-y:auto;overflow-anchor:none;border-top:1px solid var(--line)}
+#list .item,#list .day {position:absolute;left:9px;right:9px}
+#list .day {font-size:12px;font-weight:600;color:var(--muted);height:28px;padding:6px 4px}
+#list .item {height:76px;align-items:center;gap:8px;padding:7px}
+.item img {width:76px;height:56px;background:var(--bg)}
+.item.sel {background:var(--tint)}
+.item.chk {border-color:var(--accent);background:var(--tint)}
+.item .n,.item .m {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item .n {font-size:13px}
+.item .t {flex:1}
+.item .m {font-size:11.5px}
+#versionBar {display:flex;align-items:center;gap:6px;font-size:12px;background:var(--surface);padding:6px 12px;border-bottom:1px solid var(--line);overflow-x:auto;white-space:nowrap;flex:none}
+#versionBar .on {color:var(--accent);background:var(--tint)}
+#versionBar strong {color:var(--danger)}
+#toast button {margin-left:12px;background:transparent;color:white;border-color:#a5bcf0}
+#toast {max-width:85vw;z-index:10}
+#editor {padding-left:52px;--head:54px}
+.edhead {display:flex;align-items:center;gap:9px;white-space:nowrap;height:var(--head);flex:none;margin-left:-52px;padding:0 14px;border-bottom:1px solid var(--line);background:var(--surface)}
+.edhead button,.edbar button {font-size:13px}
+#edName {min-width:0;overflow:hidden;text-overflow:ellipsis}
+#draftState {color:var(--muted);margin-right:auto}
+#compare {display:flex;background:var(--surface2);border-radius:9px;padding:3px}
+#compare button {font-size:12px;padding:4px 12px;border:0;color:var(--muted)}
+#compare button.on {background:var(--surface);box-shadow:0 1px 4px #101b3119;color:var(--text)}
+#edTools {position:absolute;left:0;top:var(--head);bottom:0;background:var(--surface);width:52px;flex-direction:column;gap:1px;justify-content:space-between;align-items:center;border-right:1px solid var(--line);padding:7px}
+#edTools .ib {width:35px;min-height:24px;height:35px;justify-content:center;padding:0;color:var(--muted)}
+#edTools .ib span {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#edTools .on {background:var(--tint);color:var(--accent);border-color:var(--accent)}
+.edbar {min-height:44px;flex:none;padding:5px 12px;font-size:13px;gap:8px}
+.edbar .opt {font-size:12px;white-space:nowrap;gap:4px}
+.edbar button.ib {padding:5px}
+.edbar .opt select {max-width:138px}
+#edZoom {font-size:12px}
+#edZoom,#edUndo,#edRedo {background:transparent;border-color:transparent}
+#edZoom:hover,#edUndo:hover,#edRedo:hover {background:var(--surface2)}
+#edStage {padding:13px;min-height:0}
+#edWrap {flex:none}
+#edCanvas {max-width:none}
+#work {padding:0;border-radius:15px;border:1px solid var(--line);background:var(--surface);color:var(--text);width:min(530px,90vw);max-height:92vh;box-shadow:0 18px 60px #0003}
+#work::backdrop {background:#101d3566}
+#workForm {display:flex;flex-direction:column;max-height:90vh}
+#workBody {overflow:auto;display:grid;gap:13px;padding:18px}
+#workBody label {display:flex;align-items:center;gap:10px;overflow-wrap:anywhere}
+#workBody input:not([type=checkbox]),#workBody select {flex:1}
+#workBody p {margin:0;font-size:13px;color:var(--muted);line-height:1.6}
+#workFoot {border-top:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:13px 17px}
+#workMsg {flex:1;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+#workBody .order {display:flex;gap:5px;align-items:center}
+.order span {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:1100px) {
+  .brand small,.top .gear span {display:none}
+  .top {gap:6px;padding:7px 10px}
+  .top .modes button,.top .gear {padding:6px 7px}
+}
+@media (max-width:940px) {
+  .brand {font-size:0;gap:0}
+  .top {gap:4px}
+  .top .modes button,.top .gear {padding:6px}
+  .edhead {gap:6px}
+}
+@container (max-width:765px) {
+  .actions .ib span {display:none}
+  .actions #edit span,.actions #copy span,.actions #save span {display:block}
+}
+@container (max-width:515px) {
+  .actions #edit span,.actions #copy span,.actions #save span {display:none}
+  .actions .ib {padding:6px}
+  #zoomLabel {min-width:30px}
+}
+
+#swatches {display:flex;gap:9px;align-items:center;margin:0 5px}
+#swatches button {background:var(--choice);width:17px;height:17px;border:0;border-radius:50%;padding:0}
+#swatches button[aria-pressed=true] {box-shadow:0 0 0 2px var(--surface),0 0 0 3px var(--choice)}
+#candidates {display:grid;gap:8px}
+#candidates label {background:var(--surface2);border-radius:7px;padding:9px}
+@media (max-width:970px) {
+  .edbar {gap:5px;padding-inline:8px}
+  #edSize {width:60px}
+  .edbar .opt select {max-width:112px}
+  .edbar #edStyle button {width:24px}
+  .edbar button.ib {padding:3px}
+  #edZoom {padding:4px;font-size:11px}
+}
+
+#versionBar button {flex:none;max-width:215px;overflow:hidden;text-overflow:ellipsis}
+#versionBar .primary {position:sticky;left:0}
+#versionBar .on {order:-1}

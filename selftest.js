@@ -137,6 +137,24 @@ exports.run = async (ctx) => {
   }
   await step('트레이 아이콘', () => { if (!ctx.tray || ctx.tray.isDestroyed()) throw new Error('트레이가 만들어지지 않았습니다'); return 'OK'; });
 
+  if (process.env.CB_TEST_RESTORE) {
+    await step('2.0 새 보관함에서 암호화 백업 복원',async()=>{
+      const {dialog}=require('electron');
+      const old=dialog.showOpenDialog;
+      const assert=require('node:assert/strict');
+      try {
+        assert.equal(ctx.assets.length,0);
+        dialog.showOpenDialog=async()=>({filePaths:[process.env.CB_TEST_RESTORE],canceled:false});
+        await H('library:exchange','restore',[],process.env.CB_TEST_PASSWORD);
+        const edit=ctx.assets.find(a=>a.project?.shapes?.[0]?.text==='편집 테스트');
+        assert.equal(edit.folder,'문서');
+        assert.ok(edit.favorite && edit.tags.includes('2.0') && edit.ocr.includes('1234'));
+        assert.ok(ctx.assets.some(a=>a.deletedAt));
+        assert.ok(ctx.readAsset(edit.project.sourceId).length);
+        return '새 키로 복원 및 재편집 정보·휴지통·검색 색인 확인';
+      } finally { dialog.showOpenDialog=old; }
+    });
+  }
   if (hiddenRun) {
     await step('자동 실행(--hidden) 시작: 창이 보이지 않아야 함', () => {
       if (!ctx.startHidden) throw new Error('--hidden 인자가 인식되지 않았습니다');
@@ -562,9 +580,10 @@ exports.run = async (ctx) => {
       const url = await w.webContents.executeJavaScript("(function(){const c=document.createElement('canvas');c.width=40;c.height=30;const x=c.getContext('2d');x.fillStyle='#4c8dff';x.fillRect(0,0,40,30);return c.toDataURL('image/png')})()");
       w.destroy();
       const ids = [0, 1, 2, 3].map(() => ctx.addAsset(nativeImage.createFromDataURL(url), 'edit').id);   // 맨 위에 쌓인다 (사용자 에셋은 건드리지 않음)
-      const before = ctx.assets.length;
+      const activeCount = () => ctx.assets.filter(a=>!a.deletedAt).length;
+      const before = activeCount();
       const n1 = await H('assets:deleteMany', [ids[0], 'nope']);
-      if (n1 !== 1 || ctx.assets.length !== before - 1) throw new Error(`선택 삭제 결과가 이상합니다 (${n1}개, 남은 ${ctx.assets.length}/${before})`);
+      if (n1 !== 1 || activeCount() !== before - 1 || !ctx.assets.find(a=>a.id===ids[0]).deletedAt) throw new Error(`선택 삭제 결과가 이상합니다 (${n1}개, 남은 ${ctx.assets.length}/${before})`);
       if (!ctx.assets.some((a) => a.id === ids[1])) throw new Error('선택하지 않은 에셋이 지워졌습니다');
       // 화면(UI) 경로: 선택 모드 → 위 두 개 체크 → 삭제 (confirm 은 자동 승인). 전체 선택은 사용자 에셋 보호를 위해 삭제까지는 하지 않는다
       const js = (code) => ctx.win.webContents.executeJavaScript(code);
@@ -575,7 +594,7 @@ exports.run = async (ctx) => {
         const items = document.querySelectorAll('#list .item');
         const hasCk = document.querySelectorAll('#list .item .ck').length === items.length;
         $('selAll').click();
-        const all = $('selCount').textContent === items.length + '개 선택';
+        const all = $('selCount').textContent === Number($('count').textContent) + '개 선택';
         $('selAll').click();
         const none = $('selCount').textContent === '0개 선택' && $('selDel').disabled;
         document.querySelectorAll('#list .item')[0].click();
@@ -583,11 +602,14 @@ exports.run = async (ctx) => {
         const two = $('selCount').textContent === '2개 선택' && !$('selDel').disabled;
         $('selDel').click();
         await new Promise((r) => setTimeout(r, 800));
-        return { n: items.length, hasCk, all, none, two, left: document.querySelectorAll('#list .item').length, bar: $('selBar').hidden };
+        return { n: items.length, hasCk, all, none, two, left: Number($('count').textContent), bar: $('selBar').hidden };
       })()`);
       if (!ui.hasCk || !ui.all || !ui.none || !ui.two) throw new Error(`선택 UI가 이상합니다: ${JSON.stringify(ui)}`);
-      if (ui.left !== ui.n - 2 || ctx.assets.length !== before - 3 || !ui.bar) throw new Error(`UI 삭제 결과가 이상합니다: ${JSON.stringify(ui)} / 남은 ${ctx.assets.length}`);
-      await H('assets:deleteMany', [ids[3]]);   // 시험용 마지막 하나 정리
+      if (ui.left !== before - 3 || activeCount() !== before - 3 || !ui.bar) throw new Error(`UI 삭제 결과가 이상합니다: ${JSON.stringify(ui)} / 남은 ${ctx.assets.length}`);
+      await H('assets:change',ids,'restore');
+      if (activeCount() !== before) throw new Error('휴지통 복원 실패');
+      await H('assets:deleteMany', ids);
+      await H('assets:change',ids,'purge');
       return `선택 삭제 OK, 화면에서 체크 2개 삭제 OK (전체 선택 ${ui.n}개 토글 확인)`;
     });
     await step('화면 고정(핀): 생성·크기 조절·닫기', async () => {
@@ -611,6 +633,76 @@ exports.run = async (ctx) => {
       return `창 너비 ${w0} → ${w1}, 닫기 OK`;
     });
 
+    await step('2.0 편집 이력 · 공유 보호 · 암호화 복원 · PDF · 본문 인식', async () => {
+      const {dialog} = require('electron');
+      const js = code => ctx.win.webContents.executeJavaScript(code);
+      const assert = require('node:assert/strict');
+      const save = dialog.showSaveDialog,open = dialog.showOpenDialog;
+      const file = path.join(ctx.packageUserDataDir,'v2.cbpack');
+      const pdf = path.join(ctx.packageUserDataDir,'v2.pdf');
+      const oldSettings = await H('settings:get');
+      const password = process.env.CB_TEST_PASSWORD || require('node:crypto').randomUUID();
+      try {
+        const url=await js("(()=>{const c=document.createElement('canvas');c.width=1024;c.height=320;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,1024,320);g.fillStyle='#111';g.font='bold 50px Arial';g.fillText('010-1234-5678',60,110);return c.toDataURL()})()");
+        const a=ctx.addAsset(nativeImage.createFromDataURL(url),'region');
+        const scan=await H('asset:scan',a.id);
+        assert.ok(scan.length,'휴대폰 번호가 검출되지 않았습니다.');
+        const p={sourceId:a.id,crop:{x:0,y:0,w:1024,h:320},shapes:[{t:'text',x1:200,y1:180,text:'편집 테스트',size:34,color:'#2266ff',bold:true}]};
+        await H('asset:draft',a.id,p);
+        assert.equal((await H('asset:project',a.id)).draft.shapes[0].text,'편집 테스트');
+        await H('settings:set',{privacy:true});
+        assert.ok(!await H('asset:copy',a.id));
+        const item=await H('asset:addEdited',a.id,url,p,true);
+        assert.ok(!(await H('asset:project',a.id)).draft);
+        assert.equal((await H('asset:project',item)).project.sourceId,a.id);
+        const ocr=await H('asset:ocr',item);
+        assert.equal(ocr.copied,false);
+        assert.ok(ctx.assets.find(x=>x.id===item).ocr);
+        await H('assets:change',[item],'organize',{folder:'문서',tags:['2.0'],favorite:true});
+        const restoredVersion=await H('asset:restoreVersion',a.id);
+        assert.equal((await H('asset:project',restoredVersion)).sourceId,a.id);
+        assert.ok(ctx.readAsset(restoredVersion).equals(ctx.readAsset(a.id)));
+        const second=await H('asset:merge',[item,item],url);
+        assert.ok(ctx.assets.find(x=>x.id===second).reviewed);
+        const unchanged = await clipboard.readText();
+        await H('library:index',true);
+        assert.ok(ctx.assets.find(x=>x.id===second).ocr.includes('1234'));
+        assert.equal(await clipboard.readText(),unchanged);
+        await H('assets:change',[second],'trash');
+        await js('refresh('+JSON.stringify(item)+')');
+        await js("document.getElementById('openSettings').click();window.dispatchEvent(new KeyboardEvent('keydown',{key:'Delete'})); document.getElementById('setClose').click();");
+        await sleep(60);
+        assert.ok(!ctx.assets.find(x=>x.id===item).deletedAt);
+        await js('window.openEditor('+JSON.stringify(item)+')');
+        assert.ok(await js("!document.getElementById('editor').hidden && document.getElementById('edCanvas').width===1024"));
+        await js("document.getElementById('edCancel').click()");
+        await sleep(180);
+        await H('settings:set',{privacy:false});
+        dialog.showSaveDialog=async()=>({filePath:pdf,canceled:false});
+        await H('library:exchange','pdf',[item,a.id]);
+        assert.ok(fs.readFileSync(pdf,'latin1').includes('/Count 2'));
+        dialog.showSaveDialog=async()=>({filePath:file,canceled:false});
+        const batchDir=path.join(ctx.packageUserDataDir,'batch');
+        fs.mkdirSync(batchDir,{recursive:true});
+        dialog.showOpenDialog=async()=>({filePaths:[batchDir],canceled:false});
+        for (const action of ['png','jpg']) await H('library:exchange',action,[a.id,item]);
+        assert.equal(fs.readdirSync(batchDir).length,4);
+        const before=ctx.assets.length;
+        await H('library:exchange','backup',[],password);
+        dialog.showOpenDialog=async()=>({filePaths:[file],canceled:false});
+        await assert.rejects(H('library:exchange','restore',[],password+'x'),/암호/);
+        assert.equal(ctx.assets.length,before);
+        await H('library:exchange','restore',[],password);
+        assert.equal(ctx.assets.length,before*2);
+        const duplicate=ctx.assets.find(x=>x.project?.shapes?.[0]?.text==='편집 테스트' && x.id!==item);
+        assert.ok(duplicate && duplicate.project.sourceId!==a.id);
+        assert.ok(ctx.readAsset(duplicate.project.sourceId).equals(ctx.readAsset(a.id)));
+        return '주석·임시 저장·가림 후보·보호 모드·2쪽 PDF·잘못된 암호 거부·'+before+'개 복원 검증';
+      } finally {
+        dialog.showSaveDialog=save;dialog.showOpenDialog=open;
+        await H('settings:set',{privacy:!!oldSettings.privacy});
+      }
+    });
     // 단축키
     await step('단축키 변경·중복 거부·기본값 복원', async () => {
       const r1 = await H('hotkeys:set', 'region', 'Ctrl+Alt+Shift+F9');
@@ -624,7 +716,7 @@ exports.run = async (ctx) => {
       return 'OK';
     });
 
-    if (!ctx.isStore) {
+    if (!ctx.isStore && process.env.CB_TEST_SKIP_LOGIN !== '1') {
       await step('윈도우 시작 시 자동 실행 켜기/끄기', async () => {
         if (!app.isPackaged) return { status: 'warn', detail: '개발 모드에서는 건너뜀' };
         const on = await H('login:set', true);
