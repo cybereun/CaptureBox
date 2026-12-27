@@ -10,8 +10,7 @@ button:disabled {cursor:default;opacity:.52}
 button.primary,.edbar button.primary,.snav button.on {background:#285edb;color:white;border-color:#285edb}
 button.primary:hover {background:#204fc3}
 input,select {accent-color:#285edb}
-.ico,.ico-s {width:18px;height:18px;filter:none;transition:none}
-.top button:hover .ico,.ib:hover .ico-s {filter:none;transform:none}
+.ico,.ico-s {width:18px;height:18px;flex:none;filter:drop-shadow(0 0.6px 0.5px #14244030)}
 .top {height:58px;flex:none;gap:12px;flex-wrap:nowrap;white-space:nowrap;padding:8px 14px}
 .top .modes {gap:3px}
 .top .modes button,.top .gear,.ib,#panelToggle {padding:7px 9px;border-radius:8px;gap:7px;font-size:13px;font-weight:600;border:1px solid transparent;background:transparent;color:var(--text);display:inline-flex;align-items:center}
