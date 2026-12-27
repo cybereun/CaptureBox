@@ -26,7 +26,6 @@ input,select {accent-color:#285edb}
 #captureOptions .opt {color:var(--text)}
 .bar {padding:6px 10px;background:var(--surface);container-type:inline-size;flex:none}
 .actions {gap:2px;flex-wrap:nowrap}
-.ib.strong,#edit {color:var(--accent);background:var(--tint)}
 .ib.danger {color:var(--danger)}
 #zoomLabel:empty {display:none}
 #fit {font-size:12px}

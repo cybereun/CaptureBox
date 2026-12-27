@@ -163,7 +163,6 @@ kbd { background: var(--surface2); border: 1px solid var(--line); border-radius:
 /* ---------- 미리보기 버튼 / 편집기 도구: 판 없는 컬러 아이콘 ---------- */
 .ib { display: inline-flex; align-items: center; gap: 6px; background: transparent; border: 1px solid transparent; padding: 2px 10px 2px 4px; border-radius: 10px; font-weight: 600; color: var(--text); }
 .ib:hover { background: transparent; border-color: transparent; }
-.ib.strong { font-weight: 800; }
 .ib.danger { color: var(--danger); }
 .ib:disabled { opacity: .35; }
 .edbar .tools { gap: 2px; }
