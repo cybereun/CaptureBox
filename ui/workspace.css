@@ -15,7 +15,6 @@ input,select {accent-color:#285edb}
 .top .modes {gap:3px}
 .top .modes button,.top .gear,.ib,#panelToggle {padding:7px 9px;border-radius:8px;gap:7px;font-size:13px;font-weight:600;border:1px solid transparent;background:transparent;color:var(--text);display:inline-flex;align-items:center}
 .top .modes button:hover,.top .gear:hover,.ib:hover,#panelToggle:hover,#captureOptions summary:hover {background:var(--surface2);color:var(--text)}
-.top .modes [data-mode=region],.top .modes [data-mode=region]:hover {background:#285edb;color:white;padding:8px 13px}
 .top .gear {margin-left:0}
 .brand small {margin-left:0}
 #captureOptions {margin-left:auto;position:relative;font-size:13px}
